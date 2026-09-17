@@ -397,6 +397,7 @@ export function ObjectView({
         kind={isPackage ? 'package' : isAddress ? 'address' : 'object'}
         label={isPackage ? 'Package' : isAddress ? 'Address' : 'Object'}
         value={value}
+        name={domain ? atName(domain) : mvrName}
         meta={
           <>
             {frameworkTag && <Badge>{frameworkTag}</Badge>}

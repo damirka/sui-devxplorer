@@ -128,6 +128,12 @@ hex colors in TSX — every colour goes through a token. Theme by setting
   names, staked SUI): a `FacetStrip` of tabs with
   counts above the rows; filtering is client-side, since status lives in Move
   contents the API can't filter on.
+- **Tab title.** `useDocumentTitle` (in `Home`) guesses `<kind> <id> · <network>`
+  from the search string alone — which can't tell an account address from an
+  object id, or a bare id from a package. `ResultHeader` refines it with the
+  kind the view resolved (`useResultTitle`), and with a name the id was reached
+  by (SuiNS / MVR) in place of the id. The guess is a layout effect and the
+  refinement a passive one, so the refinement always lands last.
 - **Keyboard:** `/` and `Tab` focus the search globally (see `SearchBar`); the
   hero caret is a custom overlay because native carets can't be thickened.
   `?` opens the cheatsheet (`components/hotkeys/Cheatsheet`) — it renders the
@@ -260,6 +266,14 @@ it. The failure is surfaced, not swallowed — `SuiTransaction.decodeError`
 renders in place of the Program / Inputs panels — so that panel means one thing:
 bump `@mysten/sui`. Devnet runs ahead of mainnet, so it breaks there first.
 
+The effects lists are a different matter: GraphQL pages every connection at
+50, and a mint or airdrop emits hundreds of events. The full view asks
+`fetchTransaction(…, { completeEffects: true })`, which walks object changes,
+balance changes and events to the end (concurrently with the type / signature
+follow-ups; `MAX_EFFECTS_PAGES` bounds it), so the counts are exact. The quick
+look, which lists none of the three, leaves them at one page. A trailing `+` on
+a count means the bound was hit, or a later page failed to load.
+
 ## Live feed (`search=checkpoints`)
 
 `CheckpointsView` polls the chain tip + throughput continuously for the liveness
@@ -268,6 +282,15 @@ transactions (`fetchRecentTransactions`, a kind-only `PROGRAMMABLE_TX` filter on
 the top-level `transactions` connection) — every 2s. Expanding a row
 (`CheckpointRow` / `TransactionFeedRow`) *freezes* the feed until it's closed
 or the tab is switched, so what you're inspecting holds still.
+
+Every transaction list shares the feed row's quick look: a row of `Txs`
+(address / package / function), `ObjectTransactions` or a checkpoint's
+`CheckpointTxs` — all through `TransactionRow` — expands in place to
+`TransactionQuickLook` (header fields, the execution error, one line per
+command; the full view is a link away). `useQuickLook` holds the list's
+one-open-at-a-time digest; a live list passes its `paused` to `usePagedList`
+so polling holds while a row is open (`LiveControl` reads `frozen`), and
+`useQuickLookSync` closes the row when it leaves the list.
 
 ## The SearchBar overlay (so you don't "fix" it by accident)
 

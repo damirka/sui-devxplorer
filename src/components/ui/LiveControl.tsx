@@ -26,18 +26,22 @@ export function useLivePoll() {
  * Auto-refresh control shared by the transaction lists: a `live` toggle (pulsing
  * when on) plus the poll interval in seconds. While live, the owning list polls
  * and refreshes in place to surface new transactions at the top. Drive it with
- * {@link useLivePoll}, whose `pollMs` feeds the list's `usePagedList`.
+ * {@link useLivePoll}, whose `pollMs` feeds the list's `usePagedList`. `paused`
+ * says the list is holding its polling (a row is expanded for inspection): the
+ * pulse stops and a `frozen` note says why.
  */
 export function LiveControl({
   live,
   onToggle,
   intervalSec,
   onIntervalChange,
+  paused = false,
 }: {
   live: boolean
   onToggle: () => void
   intervalSec: number
   onIntervalChange: (sec: number) => void
+  paused?: boolean
 }) {
   return (
     <div className="flex items-center gap-2 font-mono text-xs">
@@ -56,11 +60,20 @@ export function LiveControl({
         <span
           className={cn(
             'size-1.5 rounded-full',
-            live ? 'bg-secondary animate-pulse' : 'bg-muted',
+            live ? 'bg-secondary' : 'bg-muted',
+            live && !paused && 'animate-pulse',
           )}
         />
         live
       </button>
+      {live && paused && (
+        <span
+          className="text-danger"
+          title="auto-refresh is held while a transaction is expanded — collapse it to resume"
+        >
+          frozen
+        </span>
+      )}
       {live && (
         <label className="text-muted inline-flex items-center gap-1">
           every

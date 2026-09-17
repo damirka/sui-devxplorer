@@ -10,6 +10,7 @@ import { describeOwner, fetchObjectVersions, type ObjectVersionNode } from '@/li
 import type { ObjectRemoval } from '@/lib/transaction'
 import { cn } from '@/lib/cn'
 import { TransactionRow } from './TransactionRow'
+import { useQuickLook, useQuickLookSync } from './TransactionQuickLook'
 import { SuccessRate, useRecentSuccessRate } from './SuccessRate'
 
 /**
@@ -54,11 +55,14 @@ export function ObjectTransactions({
   // touched the object, landing at the top (the history is newest-first), so
   // `usePagedList` pins to the first page and hides the pager while polling.
   const { pollMs, controlProps } = useLivePoll()
+  // One row at a time expands to its quick look; while one is open a live list
+  // holds its polling so the row being read doesn't move.
+  const quickLook = useQuickLook()
 
   const { items, loading, error, paged, pagerProps } = usePagedList(
     `${network}|${id}`,
     (args, signal) => fetchObjectVersions(network, id, args, signal),
-    { pollMs },
+    { pollMs, paused: quickLook.paused },
   )
 
   // Recent-activity health. The version feed only surfaces *successful* muta-
@@ -75,6 +79,12 @@ export function ObjectTransactions({
     ...items.map((v) => ({ kind: 'version' as const, v })),
   ]
   const removalOffset = removal ? 1 : 0
+  useQuickLookSync(
+    quickLook,
+    rows.some(
+      (r) => (r.kind === 'removal' ? r.removal.digest : r.v.txDigest) === quickLook.openDigest,
+    ),
+  )
 
   return (
     <Panel>
@@ -83,7 +93,7 @@ export function ObjectTransactions({
         action={
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <SuccessRate rate={successRate.data} />
-            <LiveControl {...controlProps} />
+            <LiveControl {...controlProps} paused={quickLook.paused} />
             {paged && <Pager {...pagerProps} label="transactions" />}
           </div>
         }
@@ -101,6 +111,8 @@ export function ObjectTransactions({
                   sender={r.sender ?? null}
                   status={r.status ?? null}
                   gas={r.gas}
+                  open={quickLook.openDigest === r.digest}
+                  onToggle={() => quickLook.toggle(r.digest)}
                 >
                   <span
                     className="text-danger inline-block w-[6rem] shrink-0"
@@ -124,6 +136,7 @@ export function ObjectTransactions({
             const ownerAddr = describeOwner(v.owner).address
             const transferredTo =
               showOwners && ownerAddr && ownerAddr !== v.sender ? ownerAddr : null
+            const txDigest = v.txDigest
             return (
               <TransactionRow
                 key={v.version}
@@ -133,6 +146,8 @@ export function ObjectTransactions({
                 sender={v.sender}
                 status={v.status}
                 gas={v.gas}
+                open={txDigest != null && quickLook.openDigest === txDigest}
+                onToggle={txDigest ? () => quickLook.toggle(txDigest) : undefined}
               >
                 <Link
                   to={versionHref(v.version)}

@@ -90,14 +90,16 @@ export interface PagedList<T> {
  * request) — for panels that don't load until opened. `opts.pollMs` turns on
  * live polling; while polling, the list pins to the first page (a live feed is
  * newest-first, so paging deeper is meaningless) and `paged` is false so the
- * caller hides the pager.
+ * caller hides the pager. `opts.paused` holds the polling without leaving live
+ * mode (still pinned, pager still hidden) — for a row expanded for inspection,
+ * which shouldn't scroll away.
  */
 export function usePagedList<T>(
   resetKey: string,
   fetcher: (args: PageArgs, signal: AbortSignal) => Promise<Page<T>>,
-  opts: { enabled?: boolean; pollMs?: number | null } = {},
+  opts: { enabled?: boolean; pollMs?: number | null; paused?: boolean } = {},
 ): PagedList<T> {
-  const { enabled = true, pollMs = null } = opts
+  const { enabled = true, pollMs = null, paused = false } = opts
   const pager = useCursorPager(resetKey)
   const live = pollMs != null && pollMs > 0
   // A live feed surfaces new items at the top, so it always reads the first page.
@@ -109,7 +111,7 @@ export function usePagedList<T>(
         ? fetcher({ limit: pager.pageSize, cursor }, signal)
         : Promise.resolve(emptyPage<T>()),
     [resetKey, pager.pageSize, cursor, enabled],
-    live ? pollMs : null,
+    live && !paused ? pollMs : null,
   )
 
   const hasNext = data?.hasNextPage === true

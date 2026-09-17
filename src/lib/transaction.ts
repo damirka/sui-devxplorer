@@ -20,6 +20,24 @@ import { mapBackwardPage, type Page, type PageArgs } from './pagination'
 import type { MoveFunctionSignature } from './move'
 import type { Network } from '@/context/network-context'
 
+// The three effects connections' node fields — shared by the transaction query
+// (their first page) and the per-connection page queries that drain the rest.
+const OBJECT_CHANGE_FIELDS = `
+          address
+          idCreated
+          idDeleted
+          inputState {
+            asMoveObject { contents { type { repr } } }
+          }
+          outputState {
+            asMoveObject { contents { type { repr } } }
+            asMovePackage { version }
+          }`
+const BALANCE_CHANGE_FIELDS = `owner { address } amount coinType { repr }`
+const EVENT_FIELDS = `
+          sender { address }
+          contents { type { repr } json }`
+
 // The whole transaction *definition* (gas, inputs, commands + concrete type
 // args) is decoded locally from `transactionBcs` — far smaller on the wire than
 // the structured `inputs`/`commands` tree (which re-fetched every object type +
@@ -50,36 +68,70 @@ query Transaction($digest: String!) {
         }
       }
       objectChanges(first: 50) {
-        pageInfo { hasNextPage }
-        nodes {
-          address
-          idCreated
-          idDeleted
-          inputState {
-            asMoveObject { contents { type { repr } } }
-          }
-          outputState {
-            asMoveObject { contents { type { repr } } }
-            asMovePackage { version }
-          }
-        }
+        pageInfo { hasNextPage endCursor }
+        nodes { ${OBJECT_CHANGE_FIELDS} }
       }
       balanceChanges(first: 50) {
-        pageInfo { hasNextPage }
-        nodes { owner { address } amount coinType { repr } }
+        pageInfo { hasNextPage endCursor }
+        nodes { ${BALANCE_CHANGE_FIELDS} }
       }
       events(first: 50) {
-        pageInfo { hasNextPage }
-        nodes {
-          sender { address }
-          contents { type { repr } json }
-        }
+        pageInfo { hasNextPage endCursor }
+        nodes { ${EVENT_FIELDS} }
       }
     }
   }
 }
 `
 
+
+/** The effects connections the service pages — each capped at 50 nodes a page. */
+type EffectsConnectionKey = 'objectChanges' | 'balanceChanges' | 'events'
+
+// One page of one effects connection, from a cursor — the follow-up that walks
+// past the first page the transaction query carries.
+const EFFECTS_PAGE_QUERY: Record<EffectsConnectionKey, string> = {
+  objectChanges: `
+query TransactionObjectChanges($digest: String!, $after: String) {
+  transaction(digest: $digest) {
+    effects {
+      objectChanges(first: 50, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { ${OBJECT_CHANGE_FIELDS} }
+      }
+    }
+  }
+}
+`,
+  balanceChanges: `
+query TransactionBalanceChanges($digest: String!, $after: String) {
+  transaction(digest: $digest) {
+    effects {
+      balanceChanges(first: 50, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { ${BALANCE_CHANGE_FIELDS} }
+      }
+    }
+  }
+}
+`,
+  events: `
+query TransactionEvents($digest: String!, $after: String) {
+  transaction(digest: $digest) {
+    effects {
+      events(first: 50, after: $after) {
+        pageInfo { hasNextPage endCursor }
+        nodes { ${EVENT_FIELDS} }
+      }
+    }
+  }
+}
+`,
+}
+
+/** How many pages (of 50) an effects connection is walked before the view
+ *  settles for a trailing `+` — 2,500 nodes, past any transaction seen so far. */
+const MAX_EFFECTS_PAGES = 50
 
 /** A reference an argument points at: the gas coin, an input, or a prior result. */
 export type TxArgument =
@@ -199,7 +251,7 @@ export interface EventNode {
 }
 
 interface Connection<T> {
-  pageInfo: { hasNextPage: boolean }
+  pageInfo: { hasNextPage: boolean; endCursor: string | null }
   nodes: T[]
 }
 
@@ -255,6 +307,17 @@ interface TxQueryResult {
   effects: SuiTransaction['effects']
 }
 
+export interface FetchTransactionOptions {
+  /**
+   * Walk the effects lists (object changes, balance changes, events) past the
+   * first page of 50 so they're complete — the full view, where a mint's
+   * hundreds of events all show. Off, each list is its first page with
+   * `hasNextPage` set; the quick look, which lists none of them, skips the
+   * extra round-trips.
+   */
+  completeEffects?: boolean
+}
+
 /**
  * Fetch a transaction by digest. `null` when not found. For a programmable
  * transaction the whole definition is decoded locally from `transactionBcs`,
@@ -265,6 +328,7 @@ export async function fetchTransaction(
   network: Network,
   digest: string,
   signal?: AbortSignal,
+  opts: FetchTransactionOptions = {},
 ): Promise<SuiTransaction | null> {
   const { data } = await gqlRequest<{ transaction: TxQueryResult | null }>(
     network,
@@ -274,6 +338,13 @@ export async function fetchTransaction(
   )
   const tx = data.transaction
   if (tx == null) return null
+
+  // The effects lists come back a page (50) at a time. Walked to the end here,
+  // concurrently with the enrichment below, when the caller wants them whole.
+  const effects =
+    opts.completeEffects && tx.effects
+      ? completeEffects(network, digest, tx.effects, signal)
+      : Promise.resolve(tx.effects)
 
   const result: SuiTransaction = {
     digest: tx.digest,
@@ -288,7 +359,10 @@ export async function fetchTransaction(
     effects: tx.effects,
   }
 
-  if (tx.kind?.__typename !== 'ProgrammableTransaction') return result
+  if (tx.kind?.__typename !== 'ProgrammableTransaction') {
+    result.effects = await effects
+    return result
+  }
 
   const decoded =
     typeof tx.transactionBcs === 'string'
@@ -325,14 +399,16 @@ export async function fetchTransaction(
         )
         .map((c) => c.MoveCall)
     : []
-  const [objTypes, sigs] = await Promise.all([
+  const [objTypes, sigs, fx] = await Promise.all([
     objectIds.length
       ? fetchObjectTypes(network, objectIds, signal)
       : Promise.resolve(new Map<string, string | null>()),
     calls.length
       ? resolveFunctionSignatures(network, calls, signal)
       : Promise.resolve(new Map<string, MoveFunctionSignature | null>()),
+    effects,
   ])
+  result.effects = fx
 
   const pureTypes = ptb ? inferPureTypes(ptb.commands, sigs) : new Map<number, string>()
   // BCS carries the full input/command lists (no 50-item page cap), so these are
@@ -340,15 +416,70 @@ export async function fetchTransaction(
   result.kind = {
     __typename: 'ProgrammableTransaction',
     inputs: {
-      pageInfo: { hasNextPage: false },
+      pageInfo: { hasNextPage: false, endCursor: null },
       nodes: ptb ? buildInputs(ptb.inputs, objTypes, pureTypes) : [],
     },
     commands: {
-      pageInfo: { hasNextPage: false },
+      pageInfo: { hasNextPage: false, endCursor: null },
       nodes: ptb ? buildCommands(ptb.commands, sigs) : [],
     },
   }
   return result
+}
+
+/** The three effects lists walked to their ends, the three drains in parallel. */
+async function completeEffects(
+  network: Network,
+  digest: string,
+  fx: NonNullable<SuiTransaction['effects']>,
+  signal?: AbortSignal,
+): Promise<SuiTransaction['effects']> {
+  const [objectChanges, balanceChanges, events] = await Promise.all([
+    drainEffectsConnection(network, digest, 'objectChanges', fx.objectChanges, signal),
+    drainEffectsConnection(network, digest, 'balanceChanges', fx.balanceChanges, signal),
+    drainEffectsConnection(network, digest, 'events', fx.events, signal),
+  ])
+  return { ...fx, objectChanges, balanceChanges, events }
+}
+
+/**
+ * Follow one effects connection from its first page to the end (or to
+ * `MAX_EFFECTS_PAGES`), one request per page — each cursor comes from the page
+ * before it. Never throws past the first page: a failed follow-up hands back
+ * what was gathered, still marked as having more, so the view shows the rows
+ * it has with a trailing `+` rather than an error over a loaded transaction.
+ */
+async function drainEffectsConnection<N>(
+  network: Network,
+  digest: string,
+  key: EffectsConnectionKey,
+  first: Connection<N>,
+  signal?: AbortSignal,
+): Promise<Connection<N>> {
+  if (!first.pageInfo.hasNextPage) return first
+  const nodes = [...first.nodes]
+  let cursor = first.pageInfo.endCursor
+  try {
+    for (let pages = 1; pages < MAX_EFFECTS_PAGES && cursor; pages++) {
+      const { data } = await gqlRequest<{
+        transaction: {
+          effects: Partial<Record<EffectsConnectionKey, Connection<N>>> | null
+        } | null
+      }>(network, EFFECTS_PAGE_QUERY[key], { digest, after: cursor }, signal)
+      const page = data.transaction?.effects?.[key]
+      if (!page) break
+      nodes.push(...page.nodes)
+      if (!page.pageInfo.hasNextPage) {
+        return { pageInfo: { hasNextPage: false, endCursor: null }, nodes }
+      }
+      // A cursor that doesn't advance would loop forever — treat it as the end.
+      if (page.pageInfo.endCursor === cursor) break
+      cursor = page.pageInfo.endCursor
+    }
+  } catch {
+    /* keep what was gathered */
+  }
+  return { pageInfo: { hasNextPage: true, endCursor: cursor }, nodes }
 }
 
 /* ── BCS-decoded transaction-definition shapes ──────────────────────────── */

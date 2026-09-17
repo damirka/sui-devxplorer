@@ -95,7 +95,7 @@ const AbortFocusContext = createContext<AbortFocus>({
 export function TransactionView({ value }: { value: string }) {
   const { network } = useNetwork()
   const { data, loading, error } = useAsync(
-    (signal) => fetchTransaction(network, value, signal),
+    (signal) => fetchTransaction(network, value, signal, { completeEffects: true }),
     [network, value],
   )
 

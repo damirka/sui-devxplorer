@@ -1,5 +1,6 @@
 import { DataList } from '@/components/ui/DataList'
 import { TransactionRow } from './TransactionRow'
+import type { QuickLook } from './TransactionQuickLook'
 import type { TxListItem } from '@/lib/transaction'
 
 /**
@@ -9,6 +10,7 @@ import type { TxListItem } from '@/lib/transaction'
  * feed ({@link Txs}) and a checkpoint's transactions ({@link CheckpointTxs}) so the
  * per-row wiring lives in exactly one place. Feeds with their own per-row extras
  * (e.g. `ObjectTransactions`' version link) render `TransactionRow` directly.
+ * With a `quickLook` (from `useQuickLook`), each row expands to its summary.
  */
 export function TransactionList({
   items,
@@ -17,6 +19,7 @@ export function TransactionList({
   empty,
   showSender = true,
   scroll = false,
+  quickLook,
 }: {
   items: TxListItem[]
   loading: boolean
@@ -27,6 +30,8 @@ export function TransactionList({
   showSender?: boolean
   /** Cap the height and scroll — for long in-page lists. */
   scroll?: boolean
+  /** The list's quick-look state: rows expand to their transaction's summary. */
+  quickLook?: QuickLook
 }) {
   return (
     <DataList loading={loading} error={error} items={items} empty={empty} scroll={scroll}>
@@ -40,6 +45,8 @@ export function TransactionList({
           senderName={tx.senderName}
           status={tx.status}
           gas={tx.gas}
+          open={quickLook?.openDigest === tx.digest}
+          onToggle={quickLook ? () => quickLook.toggle(tx.digest) : undefined}
         />
       )}
     </DataList>
