@@ -64,7 +64,7 @@ src/
   context/                NetworkProvider — network lives in ?network=, seeded from localStorage
   components/
     ui/                   design-system primitives (Button, Panel, Badge, Hash, SearchBar,
-                          MenuRow/RowIndex, PromptInput, KeyHints, Modal, …)
+                          MenuRow/RowIndex/RowToggle, PromptInput, KeyHints, Modal, …)
     layout/               AppShell (Header + <main>), Header, Logo
     bookmarks/            BookmarksHotkeys (headless `b`/`B` owner), the name popup
                           (BookmarkEditModal) and the jump list (BookmarksListModal)
@@ -287,10 +287,12 @@ Every transaction list shares the feed row's quick look: a row of `Txs`
 (address / package / function), `ObjectTransactions` or a checkpoint's
 `CheckpointTxs` — all through `TransactionRow` — expands in place to
 `TransactionQuickLook` (header fields, the execution error, one line per
-command; the full view is a link away). `useQuickLook` holds the list's
-one-open-at-a-time digest; a live list passes its `paused` to `usePagedList`
-so polling holds while a row is open (`LiveControl` reads `frozen`), and
-`useQuickLookSync` closes the row when it leaves the list.
+command; the full view is a link away). `useOpenRow` (`components/ui/RowToggle`,
+which also owns the feed's freeze key and the `RowChevron` / `RowToggle`
+affordances every expandable row uses) holds the list's one-open-at-a-time key;
+a live list passes `paused` to `usePagedList` so polling holds while a row is
+open (`LiveControl` reads `frozen`), and `useOpenRowSync` closes the row when
+it leaves the list.
 
 ## The SearchBar overlay (so you don't "fix" it by accident)
 

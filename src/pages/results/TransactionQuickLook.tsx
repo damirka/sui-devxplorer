@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useEffect, useState, type ReactNode } from 'react'
+import { Fragment, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { AddressLink } from '@/components/ui/AddressLink'
 import { ErrorText } from '@/components/ui/ErrorText'
@@ -7,6 +7,7 @@ import { SkeletonLines } from '@/components/ui/Skeleton'
 import { DANGER_PRE } from '@/components/ui/codeBlock'
 import { LinkedHash, TypeLink, useSearchHref } from '@/components/ui/links'
 import { MenuRow } from '@/components/ui/MenuRow'
+import { RowIndex } from '@/components/ui/RowIndex'
 import { useNetwork } from '@/context/useNetwork'
 import { useAsync } from '@/lib/useAsync'
 import { netGasUsed } from '@/lib/gas'
@@ -14,6 +15,7 @@ import { cn } from '@/lib/cn'
 import { truncateMiddle } from '@/lib/search'
 import { formatNumber, formatSui, formatTimestamp } from '@/lib/format'
 import {
+  failedCommandIndex,
   fetchTransaction,
   type MoveFn,
   type SuiTransaction,
@@ -47,44 +49,10 @@ export function TransactionQuickLook({ digest }: { digest: string }) {
   )
 }
 
-/** A list's quick-look state — one row open at a time. */
-export interface QuickLook {
-  /** The digest of the expanded row, or `null`. */
-  openDigest: string | null
-  /** Expand this row (collapsing any other), or collapse it if it's the open one. */
-  toggle: (digest: string) => void
-  close: () => void
-  /** A live list holds its polling while a row is expanded, so the thing being
-   *  read doesn't scroll away — pass to `usePagedList({ paused })`. */
-  paused: boolean
-}
-
-/** The one-open-at-a-time state behind a transaction list's quick looks. */
-export function useQuickLook(): QuickLook {
-  const [openDigest, setOpenDigest] = useState<string | null>(null)
-  const toggle = useCallback(
-    (digest: string) => setOpenDigest((d) => (d === digest ? null : digest)),
-    [],
-  )
-  const close = useCallback(() => setOpenDigest(null), [])
-  return { openDigest, toggle, close, paused: openDigest != null }
-}
-
-/**
- * Close the quick look once its row is no longer shown (`shown` false after a
- * page turn, a tab switch, a reload) — so a live list never stays paused for a
- * row it isn't showing. Called after the list hook, since it needs the rows.
- */
-export function useQuickLookSync(quickLook: QuickLook, shown: boolean): void {
-  const { openDigest, close } = quickLook
-  useEffect(() => {
-    if (openDigest != null && !shown) close()
-  }, [openDigest, shown, close])
-}
-
 /** The transaction's header fields, its execution error if it failed, and its
- *  commands one per line — enough to tell what it did without leaving the list;
- *  the full view (inputs, argument wiring, changes, events) is one link away. */
+ *  commands one per line, the one it failed in flagged red as in the full view —
+ *  enough to tell what it did without leaving the list; the full view (inputs,
+ *  argument wiring, changes, events) is one link away. */
 function TransactionSummary({ tx }: { tx: SuiTransaction }) {
   const searchHref = useSearchHref()
   const fx = tx.effects
@@ -99,6 +67,9 @@ function TransactionSummary({ tx }: { tx: SuiTransaction }) {
         err.message || null,
       ].filter((l): l is string => !!l)
     : []
+  // The command the PTB aborted in, when the error names one (`Error in 20th
+  // command, …`) — the same red flag the full view's script puts on it.
+  const failedCommand = fx?.status === 'FAILURE' ? failedCommandIndex(err?.message) : null
 
   return (
     <div className="space-y-5">
@@ -178,11 +149,20 @@ function TransactionSummary({ tx }: { tx: SuiTransaction }) {
         {ptb ? (
           ptb.commands.nodes.length > 0 ? (
             <ol className="divide-line divide-y font-mono text-xs">
-              {ptb.commands.nodes.map((cmd, i) => (
-                <MenuRow key={i} n={i} wrap className="py-2">
-                  <CommandSummary cmd={cmd} />
-                </MenuRow>
-              ))}
+              {ptb.commands.nodes.map((cmd, i) => {
+                const failed = i === failedCommand
+                return (
+                  <MenuRow
+                    key={i}
+                    wrap
+                    className={cn('py-2', failed && 'bg-danger/15')}
+                    title={failed ? 'the command the transaction failed in' : undefined}
+                  >
+                    <RowIndex n={i} className={failed ? 'text-danger' : undefined} />
+                    <CommandSummary cmd={cmd} />
+                  </MenuRow>
+                )
+              })}
             </ol>
           ) : tx.decodeError ? (
             <ErrorText error={`couldn't decode the transaction bytes: ${tx.decodeError}`} />

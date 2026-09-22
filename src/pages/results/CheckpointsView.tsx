@@ -26,6 +26,7 @@ import type { Network } from '@/context/network-context'
 import { LivenessBanner } from './LivenessBanner'
 import { CheckpointRow } from './CheckpointRow'
 import { TransactionFeedRow } from './TransactionFeedRow'
+import { useOpenRow } from '@/components/ui/RowToggle'
 
 // Checkpoints land every ~0.2–0.3s — and programmable transactions many times
 // faster — so a 2s refresh turns the window over almost entirely each tick,
@@ -79,9 +80,8 @@ export function CheckpointsView() {
 
   // One row can be expanded at a time; while one is, the feed is frozen. Keyed
   // by row identity (`cp:<seq>` / `tx:<digest>`) so both feeds share one freeze.
-  const [openKey, setOpenKey] = useState<string | null>(null)
-  const frozen = openKey != null
-  const toggle = (key: string) => setOpenKey((k) => (k === key ? null : key))
+  const openRow = useOpenRow()
+  const frozen = openRow.openKey != null
   // How many recent rows the live feed shows (a "last N" window, not paging).
   const [count, setCount] = useState(10)
 
@@ -92,7 +92,7 @@ export function CheckpointsView() {
     else p.delete('feed')
     setSearchParams(p)
     // Switching lists closes whatever was open, releasing the freeze.
-    setOpenKey(null)
+    openRow.close()
   }
 
   // Liveness heartbeat — cheap, and never pauses (even while the feed is frozen),
@@ -196,8 +196,8 @@ export function CheckpointsView() {
               index={i + 1}
               cp={cp}
               now={now}
-              open={openKey === key}
-              onToggle={() => toggle(key)}
+              open={openRow.openKey === key}
+              onToggle={() => openRow.toggle(key)}
             />
           )
         })}
@@ -214,8 +214,8 @@ export function CheckpointsView() {
               index={i + 1}
               tx={tx}
               now={now}
-              open={openKey === key}
-              onToggle={() => toggle(key)}
+              open={openRow.openKey === key}
+              onToggle={() => openRow.toggle(key)}
             />
           )
         })}
@@ -242,7 +242,7 @@ export function CheckpointsView() {
             frozen ? (
               <button
                 type="button"
-                onClick={() => setOpenKey(null)}
+                onClick={openRow.close}
                 className="text-danger inline-flex items-center gap-1.5 font-mono text-xs hover:underline"
                 title="resume live updates"
               >

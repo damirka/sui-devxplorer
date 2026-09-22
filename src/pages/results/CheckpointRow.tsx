@@ -1,11 +1,11 @@
-import { ChevronRight, Fuel, Users } from 'lucide-react'
+import { Fuel, Users } from 'lucide-react'
 import { Field, FieldGrid, Muted } from '@/components/ui/Field'
 import { Hash } from '@/components/ui/Hash'
 import { RowIndex } from '@/components/ui/RowIndex'
+import { RowChevron } from '@/components/ui/RowToggle'
 import { netGasUsed } from '@/lib/gas'
 import { tipLagMs, type CheckpointSummary } from '@/lib/checkpoint'
 import { formatAgeAgo, formatCount, formatNumber, formatSui, formatTimestamp } from '@/lib/format'
-import { cn } from '@/lib/cn'
 import { CheckpointTxs } from './CheckpointTxs'
 import { menuRowClass } from '@/components/ui/MenuRow'
 
@@ -39,10 +39,7 @@ export function CheckpointRow({
         className={menuRowClass({ wrap: true, hover: true, className: 'w-full text-left' })}
       >
         <RowIndex n={index} />
-        <ChevronRight
-          size={13}
-          className={cn('text-muted shrink-0 transition-transform', open && 'rotate-90')}
-        />
+        <RowChevron open={open} />
         <span className="text-primary hash shrink-0 tabular-nums">
           #{formatNumber(cp.sequenceNumber)}
         </span>

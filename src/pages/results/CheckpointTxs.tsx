@@ -1,8 +1,8 @@
 import { Pager, usePagedList } from '@/components/ui/Pager'
+import { useOpenRow } from '@/components/ui/RowToggle'
 import { useNetwork } from '@/context/useNetwork'
 import { fetchTransactions } from '@/lib/transaction'
 import { TransactionList } from './TransactionList'
-import { useQuickLook } from './TransactionQuickLook'
 
 /**
  * The transactions sealed in one checkpoint — lazily loaded (only mounts when its
@@ -18,7 +18,7 @@ export function CheckpointTxs({
   txCount: number | null
 }) {
   const { network } = useNetwork()
-  const quickLook = useQuickLook()
+  const openRow = useOpenRow()
   const { items, loading, error, paged, pagerProps } = usePagedList(
     `${network}|cp:${sequenceNumber}`,
     (args, signal) =>
@@ -39,7 +39,7 @@ export function CheckpointTxs({
         error={error}
         empty="no transactions in this checkpoint."
         scroll
-        quickLook={quickLook}
+        openRow={openRow}
       />
     </div>
   )

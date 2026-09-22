@@ -1,8 +1,7 @@
-import { ChevronRight, Fuel } from 'lucide-react'
+import { Fuel } from 'lucide-react'
 import { AddressLink } from '@/components/ui/AddressLink'
-import { RowIndex } from '@/components/ui/RowIndex'
+import { RowToggle, stopRowToggle } from '@/components/ui/RowToggle'
 import { tipLagMs } from '@/lib/checkpoint'
-import { cn } from '@/lib/cn'
 import { truncateMiddle } from '@/lib/search'
 import { formatAgeAgo, formatNumber, formatSui } from '@/lib/format'
 import type { TxListItem } from '@/lib/transaction'
@@ -20,11 +19,11 @@ import { menuRowClass } from '@/components/ui/MenuRow'
  * age advancing together.
  *
  * The whole line toggles on click (as on a checkpoint row), but the sender is a
- * real link — a link can't nest inside a button, so the line is a plain
- * container with the click handler, the index + chevron is the focusable
- * button (its keyboard activation bubbles as a click), and the sender cell
- * stops the click from reaching the toggle. The expanded detail carries the
- * remaining links and copy buttons, plus a jump to the full transaction view.
+ * real link — so the line follows the `RowToggle` pattern: a plain container
+ * with the click handler, the index + chevron as the focusable button, and the
+ * sender cell keeping its clicks from reaching the toggle. The expanded detail
+ * carries the remaining links and copy buttons, plus a jump to the full
+ * transaction view.
  */
 export function TransactionFeedRow({
   index,
@@ -46,20 +45,7 @@ export function TransactionFeedRow({
         onClick={onToggle}
         className={menuRowClass({ wrap: true, hover: true, className: 'w-full cursor-pointer' })}
       >
-        {/* No onClick of its own: a keyboard activation dispatches a click that
-            bubbles to the line, so one handler serves mouse and keyboard. */}
-        <button
-          type="button"
-          aria-expanded={open}
-          aria-label={open ? 'collapse transaction' : 'expand transaction'}
-          className="inline-flex shrink-0 items-center gap-x-3"
-        >
-          <RowIndex n={index} />
-          <ChevronRight
-            size={13}
-            className={cn('text-muted shrink-0 transition-transform', open && 'rotate-90')}
-          />
-        </button>
+        <RowToggle n={index} open={open} label="transaction" />
         <span className="text-primary hash w-[7rem] shrink-0" title={tx.digest}>
           {truncateMiddle(tx.digest)}
         </span>
@@ -70,7 +56,7 @@ export function TransactionFeedRow({
           <span
             className="text-muted hidden min-w-0 items-center gap-1.5 sm:inline-flex"
             // Clicks on the link / copy button open the address, not the row.
-            onClick={(e) => e.stopPropagation()}
+            onClick={stopRowToggle}
           >
             by <AddressLink value={tx.sender} name={tx.senderName} />
           </span>

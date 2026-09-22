@@ -2,11 +2,11 @@ import { useState } from 'react'
 import { Panel, PanelSection } from '@/components/ui/Panel'
 import { Pager, usePagedList } from '@/components/ui/Pager'
 import { LiveControl, useLivePoll } from '@/components/ui/LiveControl'
+import { useOpenRow, useOpenRowSync } from '@/components/ui/RowToggle'
 import { TabButton } from '@/components/ui/TabButton'
 import { useNetwork } from '@/context/useNetwork'
 import { fetchTransactions, type TxFilter } from '@/lib/transaction'
 import { TransactionList } from './TransactionList'
-import { useQuickLook, useQuickLookSync } from './TransactionQuickLook'
 import { SuccessRate, useRecentSuccessRate } from './SuccessRate'
 
 /** What the id relates to: txs it signed, that involved it as sender OR as an
@@ -49,15 +49,16 @@ export function Txs({
   const { pollMs, controlProps } = useLivePoll()
   // One row at a time expands to its quick look; while one is open a live list
   // holds its polling so the row being read doesn't move.
-  const quickLook = useQuickLook()
+  const openRow = useOpenRow()
+  const paused = openRow.openKey != null
 
   // The reset key carries the relation, so switching tabs resets pagination.
   const { items, loading, error, paged, pagerProps } = usePagedList(
     `${network}|${id}|${relation}`,
     (args, signal) => fetchTransactions(network, filter, args, signal),
-    { pollMs, paused: quickLook.paused },
+    { pollMs, paused },
   )
-  useQuickLookSync(quickLook, items.some((t) => t.digest === quickLook.openDigest))
+  useOpenRowSync(openRow, items.some((t) => t.digest === openRow.openKey))
 
   // Recent-activity health: success rate over the last 50 matching txs. One
   // small query, independent of the paged list / live polling.
@@ -74,7 +75,7 @@ export function Txs({
         action={
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <SuccessRate rate={successRate.data} />
-            <LiveControl {...controlProps} paused={quickLook.paused} />
+            <LiveControl {...controlProps} paused={paused} />
             {paged && <Pager {...pagerProps} label="transactions" />}
           </div>
         }
@@ -98,7 +99,7 @@ export function Txs({
           error={error}
           empty="no transactions."
           showSender={showSender}
-          quickLook={quickLook}
+          openRow={openRow}
         />
       </PanelSection>
     </Panel>

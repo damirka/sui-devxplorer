@@ -1,9 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { ChevronRight, ExternalLink } from 'lucide-react'
+import { ExternalLink } from 'lucide-react'
 import { Field, FieldGrid, Muted } from '@/components/ui/Field'
 import { Hash } from '@/components/ui/Hash'
 import { RowIndex } from '@/components/ui/RowIndex'
+import { RowChevron } from '@/components/ui/RowToggle'
 import { CollapseToggle } from '@/components/ui/CollapseToggle'
 import { CopyButton } from '@/components/ui/CopyButton'
 import { CopyJsonButton } from '@/components/ui/CopyJsonButton'
@@ -216,10 +217,7 @@ export function ValidatorRow({
         )}
       >
         <RowIndex n={index} />
-        <ChevronRight
-          size={13}
-          className={cn('text-muted shrink-0 transition-transform', open && 'rotate-90')}
-        />
+        <RowChevron open={open} />
         <Avatar src={v.imageUrl} name={v.name} />
         <span
           className="text-primary hash min-w-0 max-w-[10rem] shrink-0 truncate group-hover:underline"

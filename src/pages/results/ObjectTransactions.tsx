@@ -2,6 +2,7 @@ import { Link } from 'react-router-dom'
 import { Panel, PanelSection } from '@/components/ui/Panel'
 import { Pager, usePagedList } from '@/components/ui/Pager'
 import { LiveControl, useLivePoll } from '@/components/ui/LiveControl'
+import { useOpenRow, useOpenRowSync } from '@/components/ui/RowToggle'
 import { DataList } from '@/components/ui/DataList'
 import { AddressLink } from '@/components/ui/AddressLink'
 import { useVersionHref } from '@/components/ui/links'
@@ -10,7 +11,6 @@ import { describeOwner, fetchObjectVersions, type ObjectVersionNode } from '@/li
 import type { ObjectRemoval } from '@/lib/transaction'
 import { cn } from '@/lib/cn'
 import { TransactionRow } from './TransactionRow'
-import { useQuickLook, useQuickLookSync } from './TransactionQuickLook'
 import { SuccessRate, useRecentSuccessRate } from './SuccessRate'
 
 /**
@@ -57,12 +57,13 @@ export function ObjectTransactions({
   const { pollMs, controlProps } = useLivePoll()
   // One row at a time expands to its quick look; while one is open a live list
   // holds its polling so the row being read doesn't move.
-  const quickLook = useQuickLook()
+  const openRow = useOpenRow()
+  const paused = openRow.openKey != null
 
   const { items, loading, error, paged, pagerProps } = usePagedList(
     `${network}|${id}`,
     (args, signal) => fetchObjectVersions(network, id, args, signal),
-    { pollMs, paused: quickLook.paused },
+    { pollMs, paused },
   )
 
   // Recent-activity health. The version feed only surfaces *successful* muta-
@@ -79,10 +80,10 @@ export function ObjectTransactions({
     ...items.map((v) => ({ kind: 'version' as const, v })),
   ]
   const removalOffset = removal ? 1 : 0
-  useQuickLookSync(
-    quickLook,
+  useOpenRowSync(
+    openRow,
     rows.some(
-      (r) => (r.kind === 'removal' ? r.removal.digest : r.v.txDigest) === quickLook.openDigest,
+      (r) => (r.kind === 'removal' ? r.removal.digest : r.v.txDigest) === openRow.openKey,
     ),
   )
 
@@ -93,7 +94,7 @@ export function ObjectTransactions({
         action={
           <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
             <SuccessRate rate={successRate.data} />
-            <LiveControl {...controlProps} paused={quickLook.paused} />
+            <LiveControl {...controlProps} paused={paused} />
             {paged && <Pager {...pagerProps} label="transactions" />}
           </div>
         }
@@ -111,8 +112,8 @@ export function ObjectTransactions({
                   sender={r.sender ?? null}
                   status={r.status ?? null}
                   gas={r.gas}
-                  open={quickLook.openDigest === r.digest}
-                  onToggle={() => quickLook.toggle(r.digest)}
+                  open={openRow.openKey === r.digest}
+                  onToggle={() => openRow.toggle(r.digest)}
                 >
                   <span
                     className="text-danger inline-block w-[6rem] shrink-0"
@@ -146,8 +147,8 @@ export function ObjectTransactions({
                 sender={v.sender}
                 status={v.status}
                 gas={v.gas}
-                open={txDigest != null && quickLook.openDigest === txDigest}
-                onToggle={txDigest ? () => quickLook.toggle(txDigest) : undefined}
+                open={txDigest != null && openRow.openKey === txDigest}
+                onToggle={txDigest ? () => openRow.toggle(txDigest) : undefined}
               >
                 <Link
                   to={versionHref(v.version)}

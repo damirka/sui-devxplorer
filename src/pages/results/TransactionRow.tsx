@@ -1,8 +1,9 @@
-import type { MouseEvent, ReactNode } from 'react'
-import { ChevronRight, Fuel } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { Fuel } from 'lucide-react'
 import { AddressLink } from '@/components/ui/AddressLink'
 import { LinkedHash } from '@/components/ui/links'
 import { RowIndex } from '@/components/ui/RowIndex'
+import { RowToggle, stopRowToggle } from '@/components/ui/RowToggle'
 import { menuRowClass } from '@/components/ui/MenuRow'
 import { formatSui, formatTimestamp } from '@/lib/format'
 import { cn } from '@/lib/cn'
@@ -30,9 +31,6 @@ export function TxStatus({
   )
 }
 
-/** Keep a click on a link or copy button inside the row from toggling it. */
-const keepFromToggling = (e: MouseEvent) => e.stopPropagation()
-
 /**
  * One transaction in a list — index, digest, time, an optional middle slot, the
  * sender, and the status. Shared by the address/object/function tx feed (`Txs`),
@@ -42,11 +40,10 @@ const keepFromToggling = (e: MouseEvent) => e.stopPropagation()
  *
  * With `onToggle`, the row is a quick look, as in the live feed: the whole line
  * toggles on click and `open` expands `TransactionQuickLook` beneath it. The
- * digest and sender are real links, and a link can't nest inside a button — so
- * the line is a plain container with the click handler, the index + chevron is
- * the focusable button (its keyboard activation bubbles as a click), and every
- * cell holding a link (digest, `children`, sender) keeps its clicks from
- * reaching the toggle.
+ * digest and sender are real links, so the line follows the `RowToggle`
+ * pattern: a plain container with the click handler, the index + chevron as the
+ * focusable button, and every cell holding a link (digest, `children`, sender)
+ * keeping its clicks from reaching the toggle.
  */
 export function TransactionRow({
   index,
@@ -93,22 +90,11 @@ export function TransactionRow({
         })}
       >
         {expandable ? (
-          <button
-            type="button"
-            aria-expanded={open}
-            aria-label={open ? 'collapse quick look' : 'quick look'}
-            className="inline-flex shrink-0 items-center gap-x-3"
-          >
-            <RowIndex n={index} />
-            <ChevronRight
-              size={13}
-              className={cn('text-muted shrink-0 transition-transform', open && 'rotate-90')}
-            />
-          </button>
+          <RowToggle n={index} open={open} label="quick look" />
         ) : (
           <RowIndex n={index} />
         )}
-        <span className="inline-flex w-[7rem] shrink-0" onClick={keepFromToggling}>
+        <span className="inline-flex w-[7rem] shrink-0" onClick={stopRowToggle}>
           {digest ? <LinkedHash value={digest} /> : <span className="text-muted">—</span>}
         </span>
         <span className="text-muted shrink-0 tabular-nums">
@@ -117,14 +103,14 @@ export function TransactionRow({
         {children != null && (
           // `contents`: the cells stay direct flex items of the line; the wrapper
           // only exists to keep their links' clicks from toggling the row.
-          <span className="contents" onClick={keepFromToggling}>
+          <span className="contents" onClick={stopRowToggle}>
             {children}
           </span>
         )}
         {sender && (
           <span
             className="text-muted inline-flex shrink-0 items-center gap-1.5"
-            onClick={keepFromToggling}
+            onClick={stopRowToggle}
           >
             by <AddressLink value={sender} name={senderName} />
           </span>
