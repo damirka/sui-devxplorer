@@ -410,7 +410,9 @@ export async function fetchTransaction(
   ])
   result.effects = fx
 
-  const pureTypes = ptb ? inferPureTypes(ptb.commands, sigs) : new Map<number, string>()
+  // Commands first: a pure input's type is read off where the commands use it.
+  const commands = ptb ? buildCommands(ptb.commands, sigs) : []
+  const pureTypes = inferPureTypes(commands)
   // BCS carries the full input/command lists (no 50-item page cap), so these are
   // always complete.
   result.kind = {
@@ -419,10 +421,7 @@ export async function fetchTransaction(
       pageInfo: { hasNextPage: false, endCursor: null },
       nodes: ptb ? buildInputs(ptb.inputs, objTypes, pureTypes) : [],
     },
-    commands: {
-      pageInfo: { hasNextPage: false, endCursor: null },
-      nodes: ptb ? buildCommands(ptb.commands, sigs) : [],
-    },
+    commands: { pageInfo: { hasNextPage: false, endCursor: null }, nodes: commands },
   }
   return result
 }
@@ -738,7 +737,7 @@ function buildCommands(
 
 /** Strip a leading reference marker (pures are never references — defensive). */
 function stripRef(repr: string): string {
-  return repr.replace(/^&mut\s+/, '').replace(/^&\s+/, '').trim()
+  return repr.replace(/^&mut\s+/, '').replace(/^&\s*/, '').trim()
 }
 
 /** A bcs decoder for a Move value, loosely typed since we only ever `.parse`. */
@@ -788,7 +787,7 @@ function bcsForValueType(repr: string): ValueBcs | null {
 
 /** Decode a pure input's bytes using its inferred Move value type → `{ repr,
  *  json }`, or `null` when the type is unknown or the bytes don't decode. */
-function decodePure(
+export function decodePure(
   repr: string | null,
   base64Bytes: string,
 ): { repr: string; json: unknown } | null {
@@ -803,35 +802,57 @@ function decodePure(
 }
 
 /**
- * Infer each pure input's Move value type from where it's first used as an
- * argument: a MoveCall pairs `arguments[k]` with `parameters[k]` (the trailing
- * `&TxContext` is runtime-supplied, so the prefix lines up — see `MoveFn`);
- * split-coin amounts are `u64`, a transfer recipient is `address`, make-move-vec
- * elements take the vec's element type. Inputs with no inferable type stay raw.
+ * Infer each `Input` argument's Move value type from where it's first used: a
+ * MoveCall pairs `arguments[k]` with `parameters[k]` (the trailing `&TxContext`
+ * is runtime-supplied, so the prefix lines up — see `MoveFn`), with the call's
+ * concrete type arguments substituted for the signature's positional type vars
+ * (`table::add<address, u64>(t, k, v)` types `k` as `address`); split-coin
+ * amounts are `u64`, a transfer recipient is `address`, make-move-vec elements
+ * take the vec's element type. A use whose type is still generic (no type args
+ * to substitute) is skipped so a later typed use can claim the input.
+ *
+ * Keyed by input index. Only pure inputs need this — object inputs carry their
+ * own type — but the map is built blind to input kinds, so callers look up only
+ * the pure ones. Shared with the Program panel's copy forms (`./program`).
  */
-function inferPureTypes(
-  commands: BcsCommand[],
-  sigs: Map<string, MoveFunctionSignature | null>,
-): Map<number, string> {
+export function inferPureTypes(commands: TxCommand[]): Map<number, string> {
   const types = new Map<number, string>()
-  const note = (arg: BcsArgument, repr: string | null | undefined) => {
-    if (repr && arg.$kind === 'Input' && !types.has(arg.Input)) {
-      types.set(arg.Input, stripRef(repr))
-    }
+  const note = (arg: TxArgument, repr: string | null | undefined) => {
+    if (!repr || arg.__typename !== 'Input' || types.has(arg.ix)) return
+    const t = stripRef(repr)
+    if (!t.includes('$')) types.set(arg.ix, t)
   }
-  for (const c of commands) {
-    if (c.$kind === 'MoveCall') {
-      const sig = sigs.get(fnKey(c.MoveCall.package, c.MoveCall.module, c.MoveCall.function))
-      c.MoveCall.arguments.forEach((a, k) => note(a, sig?.parameters[k]?.repr))
-    } else if (c.$kind === 'SplitCoins') {
-      c.SplitCoins.amounts.forEach((a) => note(a, 'u64'))
-    } else if (c.$kind === 'TransferObjects') {
-      note(c.TransferObjects.address, 'address')
-    } else if (c.$kind === 'MakeMoveVec' && c.MakeMoveVec.type) {
-      c.MakeMoveVec.elements.forEach((a) => note(a, c.MakeMoveVec.type))
+  for (const cmd of commands) {
+    switch (cmd.__typename) {
+      case 'MoveCallCommand': {
+        const fn = cmd.function
+        if (!fn) break
+        cmd.arguments.forEach((a, k) => {
+          const p = fn.parameters[k]?.repr
+          note(a, p && substituteTypeVars(p, cmd.typeArguments))
+        })
+        break
+      }
+      case 'SplitCoinsCommand':
+        cmd.amounts.forEach((a) => note(a, 'u64'))
+        break
+      case 'TransferObjectsCommand':
+        note(cmd.address, 'address')
+        break
+      case 'MakeMoveVecCommand': {
+        const elem = cmd.type?.repr
+        if (elem) cmd.elements.forEach((a) => note(a, elem))
+        break
+      }
     }
   }
   return types
+}
+
+/** Bind a signature repr's positional type vars (`$0`, `$1`, …) to a call's
+ *  concrete type arguments; a var with no argument is left as is. */
+export function substituteTypeVars(repr: string, targs: string[]): string {
+  return repr.replace(/\$(\d+)/g, (_, n) => targs[Number(n)] ?? `$${n}`)
 }
 
 /* ── function-signature resolution (batched + session-cached) ────────────── */
@@ -1012,13 +1033,21 @@ function extractFunctionDisassembly(disassembly: string, name: string): string |
  * Whether a pure input's Move type is an address / object id (or a `vector` of
  * them) — i.e. its decoded value is one or more on-chain ids worth linking.
  * Returns the arity so the view knows to expect a scalar string or an array;
- * `null` for anything else (numbers, bools, `vector<u8>` byte blobs, …).
+ * `null` for anything else (numbers, bools, `vector<u8>` byte blobs, …). An
+ * `Option<…>` wrapper (at either level) is seen through: its decoded value is
+ * the inner value or `null`.
  */
 export function addressLikeArity(typeRepr: string): 'scalar' | 'vector' | null {
-  const t = typeRepr.trim()
+  const t = unwrapOption(typeRepr.trim())
   const vec = t.match(/^vector<(.+)>$/)
-  if (vec) return isAddressLikeScalar(vec[1].trim()) ? 'vector' : null
+  if (vec) return isAddressLikeScalar(unwrapOption(vec[1].trim())) ? 'vector' : null
   return isAddressLikeScalar(t) ? 'scalar' : null
+}
+
+/** `0x1::option::Option<T>` → `T`; any other repr unchanged. */
+function unwrapOption(t: string): string {
+  const m = /^0x0*1::option::Option<(.+)>$/.exec(t)
+  return m ? m[1].trim() : t
 }
 
 /** `address`, or the framework `0x2::object::{ID,UID}` (full-form repr). */

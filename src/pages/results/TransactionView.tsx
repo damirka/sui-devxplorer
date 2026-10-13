@@ -522,22 +522,30 @@ function WithdrawSourceText({ source }: { source: WithdrawSource }) {
  * (or a `vector` of them), each id renders as a clickable, copyable link;
  * everything else stays plain JSON text.
  */
+/**
+ * A decoded pure value. Addresses and object ids link (also inside a `vector`
+ * or an `Option`, where a `None` reads as `none`); everything else prints as
+ * its JSON.
+ */
 function PureValue({ typeRepr, json }: { typeRepr: string; json: unknown }) {
   const arity = addressLikeArity(typeRepr)
+
+  if (json == null && isOptionType(typeRepr)) {
+    return <span className="text-muted">none</span>
+  }
 
   if (arity === 'scalar' && isHexId(json)) {
     return <LinkedHash value={json} />
   }
 
-  if (arity === 'vector' && Array.isArray(json)) {
-    const ids = json.filter(isHexId)
-    if (ids.length === json.length && ids.length > 0) {
+  if (arity === 'vector' && Array.isArray(json) && json.length > 0) {
+    if (json.every((v) => v == null || isHexId(v))) {
       return (
         <span className="flex flex-wrap items-center gap-x-2 gap-y-1">
-          {ids.map((id, i) => (
+          {json.map((v, i) => (
             <span key={i} className="flex items-center">
-              <LinkedHash value={id} />
-              {i < ids.length - 1 && <span className="text-muted">,</span>}
+              {isHexId(v) ? <LinkedHash value={v} /> : <span className="text-muted">none</span>}
+              {i < json.length - 1 && <span className="text-muted">,</span>}
             </span>
           ))}
         </span>
@@ -546,6 +554,10 @@ function PureValue({ typeRepr, json }: { typeRepr: string; json: unknown }) {
   }
 
   return <span className="text-text break-all">{formatJson(json)}</span>
+}
+
+function isOptionType(typeRepr: string): boolean {
+  return /^0x0*1::option::Option</.test(typeRepr.trim())
 }
 
 function isHexId(v: unknown): v is string {

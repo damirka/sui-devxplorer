@@ -2,15 +2,18 @@
  * Program serialization: render a transaction's programmable block to the three
  * copy formats the Program panel offers — a compact pseudo-Move `script`, valid
  * `@mysten/sui` TypeScript SDK code, and a `sui client ptb` CLI command. All
- * three share the type-argument unification and pure-value decoding helpers
- * below. Data shapes come from `./transaction`.
+ * three share the type-argument unification below; pure-type inference and
+ * decoding are the same helpers the fetch uses (`./transaction`), so a raw
+ * `Pure` only reaches here when its type couldn't be inferred at all.
  */
-import { bcs } from '@mysten/sui/bcs'
 import { formatType } from './format'
 import {
   usedResults,
   typeVarName,
   namedInputType,
+  inferPureTypes,
+  decodePure,
+  substituteTypeVars,
   type TxArgument,
   type TxCommand,
   type TxInput,
@@ -34,7 +37,7 @@ export function programVarNames(
   commands: TxCommand[],
   inputs: TxInput[],
 ): ProgramNames {
-  const inferredPure = inferPureTypes(commands, inputs)
+  const inferredPure = inferPureTypes(commands)
   const resolved = resolveTypeArguments(commands, inputs, inferredPure)
   const used = usedResults(commands)
 
@@ -107,7 +110,7 @@ function resultText(names: ProgramNames, cmd: number, ix: number | null): string
  * "script" view.
  */
 export function programToText(commands: TxCommand[], inputs: TxInput[]): string {
-  const inferredPure = inferPureTypes(commands, inputs)
+  const inferredPure = inferPureTypes(commands)
   const typeArgsByCmd = resolveTypeArguments(commands, inputs, inferredPure)
   const used = usedResults(commands)
   const names = programVarNames(commands, inputs)
@@ -247,7 +250,7 @@ function moveValueText(json: unknown): string {
  * the arguments passed (see `resolveTypeArguments`).
  */
 export function buildSdkProgram(commands: TxCommand[], inputs: TxInput[]): string {
-  const inferredPure = inferPureTypes(commands, inputs)
+  const inferredPure = inferPureTypes(commands)
   const typeArgsByCmd = resolveTypeArguments(commands, inputs, inferredPure)
 
   const used = usedResults(commands)
@@ -449,43 +452,9 @@ function vectorExpr(innerRepr: string, json: unknown): string {
 /** A raw `Pure` input (bytes only): decode via BCS using the type inferred from
  * the function signature, falling back to a hex comment when type is unknown. */
 function rawPureExpr(base64: string, inferred: string | undefined): string {
-  if (inferred) {
-    const value = decodePure(inferred, base64)
-    if (value !== undefined) return pureExpr(inferred, value)
-  }
+  const decoded = inferred ? decodePure(inferred, base64) : null
+  if (decoded) return pureExpr(decoded.repr, decoded.json)
   return `tx.pure(/* raw: 0x${base64ToHex(base64)} */)`
-}
-
-function decodePure(typeRepr: string, base64: string): unknown {
-  const bytes = base64ToBytes(base64)
-  const t = typeRepr.trim()
-  try {
-    switch (t) {
-      case 'u8':
-        return bcs.U8.parse(bytes)
-      case 'u16':
-        return bcs.U16.parse(bytes)
-      case 'u32':
-        return bcs.U32.parse(bytes)
-      case 'u64':
-        return bcs.U64.parse(bytes)
-      case 'u128':
-        return bcs.U128.parse(bytes)
-      case 'u256':
-        return bcs.U256.parse(bytes)
-      case 'bool':
-        return bcs.Bool.parse(bytes)
-      case 'address':
-        return bcs.Address.parse(bytes)
-    }
-    if (isIdType(t)) return bcs.Address.parse(bytes)
-    if (isStringType(t)) return bcs.String.parse(bytes)
-    const vec = t.match(/^vector<(.+)>$/)
-    if (vec && vec[1].trim() === 'u8') return Array.from(bcs.vector(bcs.U8).parse(bytes))
-  } catch {
-    return undefined
-  }
-  return undefined
 }
 
 /** Map a Move type repr to the SDK's `PureTypeName` (for vector/option elements). */
@@ -622,10 +591,6 @@ function unifyTypeVars(
   }
 }
 
-function substituteTypeVars(repr: string, targs: string[]): string {
-  return repr.replace(/\$(\d+)/g, (_, n) => targs[Number(n)] ?? `$${n}`)
-}
-
 function stripRef(s: string): string {
   return s.replace(/^&mut\s+/, '').replace(/^&\s*/, '')
 }
@@ -656,45 +621,6 @@ function splitTopLevel(s: string): string[] {
   return out.map((x) => x.trim()).filter(Boolean)
 }
 
-/**
- * Infer the pure type of each raw `Pure` input from where it's used: a MoveCall
- * parameter type, a split amount (`u64`), a transfer recipient (`address`), or
- * a `makeMoveVec` element type. Used to BCS-decode raw bytes into a value.
- */
-function inferPureTypes(
-  commands: TxCommand[],
-  inputs: TxInput[],
-): Map<number, string> {
-  const types = new Map<number, string>()
-  const note = (arg: TxArgument, type: string) => {
-    if (arg.__typename === 'Input' && inputs[arg.ix]?.__typename === 'Pure' && !types.has(arg.ix)) {
-      types.set(arg.ix, stripRef(type).trim())
-    }
-  }
-  for (const cmd of commands) {
-    switch (cmd.__typename) {
-      case 'MoveCallCommand':
-        if (cmd.function) {
-          cmd.arguments.forEach((a, j) => {
-            const p = cmd.function!.parameters[j]
-            if (p) note(a, p.repr)
-          })
-        }
-        break
-      case 'SplitCoinsCommand':
-        cmd.amounts.forEach((a) => note(a, 'u64'))
-        break
-      case 'TransferObjectsCommand':
-        note(cmd.address, 'address')
-        break
-      case 'MakeMoveVecCommand':
-        if (cmd.type) cmd.elements.forEach((a) => note(a, cmd.type!.repr))
-        break
-    }
-  }
-  return types
-}
-
 function base64ToBytes(b64: string): Uint8Array {
   const bin = atob(b64)
   const out = new Uint8Array(bin.length)
@@ -720,7 +646,7 @@ function base64ToHex(b64: string): string {
  * CLI infers pure types from the function signature, so no type wrappers needed.
  */
 export function buildCliProgram(commands: TxCommand[], inputs: TxInput[]): string {
-  const inferredPure = inferPureTypes(commands, inputs)
+  const inferredPure = inferPureTypes(commands)
   const typeArgsByCmd = resolveTypeArguments(commands, inputs, inferredPure)
   const used = usedResults(commands)
   const names = programVarNames(commands, inputs)
@@ -803,10 +729,8 @@ function cliInput(inp: TxInput | undefined, inferred: string | undefined): strin
     case 'MoveValue':
       return cliValue(inp.type.repr, inp.json)
     case 'Pure': {
-      if (inferred) {
-        const v = decodePure(inferred, inp.bytes)
-        if (v !== undefined) return cliValue(inferred, v)
-      }
+      const decoded = inferred ? decodePure(inferred, inp.bytes) : null
+      if (decoded) return cliValue(decoded.repr, decoded.json)
       return `0x${base64ToHex(inp.bytes)}`
     }
     case 'BalanceWithdraw': {
