@@ -9,6 +9,8 @@
 import type { FixedNetwork } from '@/context/network-context'
 // walrus: the Walrus registry contributes its keywords (see src/walrus).
 import { walrusAliases } from '@/walrus/registry'
+// pas: the PAS registry contributes its keywords (see src/pas).
+import { pasAliases } from '@/pas/registry'
 
 export interface NetworkAlias {
   /** What the keyword opens, for the empty state (`usdc isn't on devnet`). */
@@ -27,7 +29,15 @@ export const NETWORK_ALIASES: Record<string, NetworkAlias> = {
       testnet: '0xa1ec7fc00a6f40db9693ad1415d0c193ad3906494428cf252621037bd7117e29::usdc::USDC',
     },
   },
+  hashi: {
+    label: 'hashi (native BTC on Sui)',
+    targets: {
+      mainnet: '0x8d110642d9b5133bd661cda4873edf135ab6b91ff6918601015880874b950e5d',
+      testnet: '0x342e908043db6090558ed7766df95bfc3609881b2eac7edb5343dd5bb3ddd1bb',
+    },
+  },
   ...walrusAliases(),
+  ...pasAliases(),
 }
 
 /** The canonical keyword when `input` is an alias (case- and

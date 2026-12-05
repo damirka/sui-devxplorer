@@ -730,7 +730,7 @@ export async function fetchTypeDefiningId(
 // type with no type args (`pkg::mod::Pool`) matches all type-arg combos
 // (`Pool<A,B>`, `Pool<C,D>`, …) — the concrete repr per node tells them apart.
 const OBJECTS_BY_TYPE_QUERY = `
-query ObjectsByType($type: String!, $first: Int, $after: String) {
+query ObjectsByType($type: String!, $first: Int, $after: String, $json: Boolean!) {
   objects(first: $first, after: $after, filter: { type: $type }) {
     pageInfo { hasNextPage endCursor }
     nodes {
@@ -746,6 +746,7 @@ query ObjectsByType($type: String!, $first: Int, $after: String) {
         contents {
           type { repr }
           display { output }
+          json @include(if: $json)
         }
       }
     }
@@ -762,19 +763,23 @@ export interface TypeObject {
   name: string | null
   description: string | null
   owner: ObjectOwner | null
+  /** The Move contents as JSON — only when asked for (`{ json: true }`). */
+  json?: unknown
 }
 
 /**
  * One page of the objects of a given Move type, network-wide. Pass the *defining*
  * type (`fetchTypeDefiningId`-resolved) — an upgraded-id filter matches nothing.
  * `limit` is capped at 50 by the service. Empty page when the type has no live
- * objects (e.g. it isn't a `key` struct, or none exist).
+ * objects (e.g. it isn't a `key` struct, or none exist). `json: true` adds each
+ * object's Move contents, for rows that decode them.
  */
 export async function fetchObjectsByType(
   network: Network,
   type: string,
   args: PageArgs,
   signal?: AbortSignal,
+  opts: { json?: boolean } = {},
 ): Promise<Page<TypeObject>> {
   const { data } = await gqlRequest<{
     objects: {
@@ -786,6 +791,7 @@ export async function fetchObjectsByType(
           contents: {
             type: { repr: string }
             display: { output: unknown } | null
+            json?: unknown
           } | null
         } | null
       }[]
@@ -793,7 +799,7 @@ export async function fetchObjectsByType(
   }>(
     network,
     OBJECTS_BY_TYPE_QUERY,
-    { type, first: args.limit, after: args.cursor ?? null },
+    { type, first: args.limit, after: args.cursor ?? null, json: !!opts.json },
     signal,
   )
   return mapPage(data.objects, (n) => {
@@ -804,6 +810,7 @@ export async function fetchObjectsByType(
       name: displayField(output, 'name'),
       description: displayField(output, 'description'),
       owner: n.owner ?? null,
+      ...(opts.json ? { json: n.asMoveObject?.contents?.json ?? null } : {}),
     }
   })
 }

@@ -43,6 +43,9 @@ import {
   inputType,
   addressLikeArity,
   fetchObjectRemovals,
+  inputAllowanceRole,
+  allowanceSpends,
+  namedInputType,
   type SuiTransaction,
   type TxInput,
   type TxCommand,
@@ -50,7 +53,6 @@ import {
   type ObjectChangeNode,
   type ObjectRemoval,
   type MoveFn,
-  type WithdrawSource,
 } from '@/lib/transaction'
 import { fetchCoinMetadata, type CoinMeta } from '@/lib/coin'
 import {
@@ -63,15 +65,31 @@ import {
   type ProgramNames,
 } from '@/lib/program'
 import { ResultHeader } from './ResultHeader'
+import { AllowanceSpends } from './AllowanceSpends'
 import { MenuRow } from '@/components/ui/MenuRow'
+// pas: the transaction read in PAS terms — header badges, the summary field,
+// command roles in the script, PAS object inputs tagged, funds events decoded.
+import { PasTxContext, usePasTransaction, type PasTxView } from '@/pas/usePasTransaction'
+import {
+  PasActions,
+  PasEventLine,
+  PasScriptMark,
+  PasTxBadges,
+} from '@/pas/components/PasTransaction'
+import { pasTypeKind, PAS_TYPE_TAG } from '@/pas/types'
 
-/** Variable names for the PTB's object inputs (`coin_sui`, `kiosk`, …) and
- * command results — so `Input(ix)` / `Result(cmd)` arguments render by name
- * instead of `inputN` / `resN`. Provided by `ProgramPanel`. */
-const ProgramNamesContext = createContext<ProgramNames>({
-  inputs: new Map(),
-  results: new Map(),
-})
+const NO_NAMES: ProgramNames = { inputs: new Map(), results: new Map() }
+
+/** Variable names for the PTB's named inputs (`coin_sui`, `kiosk`,
+ * `allowance_sui`, …) and command results — so `Input(ix)` / `Result(cmd)`
+ * arguments render by name instead of `inputN` / `resN`, in the script and the
+ * Inputs panel alike. Provided by `TransactionBody`. */
+const ProgramNamesContext = createContext<ProgramNames>(NO_NAMES)
+
+/** The look of an argument backed by an allowance (funds spent under one, the
+ * `Allowance` object, an `AllowanceCap`) — the badge's phosphor chip, in the
+ * script's tokens, the Inputs panel's row labels and the hover cards alike. */
+const ALLOWANCE_TOKEN = 'bg-primary/10 text-primary px-1 ring-1 ring-inset ring-primary/40'
 
 /** Where a failed tx aborted, so the failed command's disassembly can highlight
  * (and scroll to) the offending instruction. `nonce` bumps when the user clicks
@@ -106,6 +124,7 @@ export function TransactionView({ value }: { value: string }) {
     fx?.status === 'SUCCESS' &&
     data?.kind?.__typename === 'ProgrammableTransaction' &&
     netGasUsed(fx.gasEffects?.gasSummary) === 0n
+  const pas = usePasTransaction(data)
 
   return (
     <div>
@@ -122,6 +141,7 @@ export function TransactionView({ value }: { value: string }) {
                   free transfer
                 </Badge>
               )}
+              <PasTxBadges pas={pas} />
             </>
           ) : undefined
         }
@@ -145,12 +165,12 @@ export function TransactionView({ value }: { value: string }) {
         </EmptyState>
       )}
 
-      {data && <TransactionBody tx={data} />}
+      {data && <TransactionBody tx={data} pas={pas} />}
     </div>
   )
 }
 
-function TransactionBody({ tx }: { tx: SuiTransaction }) {
+function TransactionBody({ tx, pas }: { tx: SuiTransaction; pas: PasTxView | null }) {
   const fx = tx.effects
   const gas = tx.gasInput
   const kind = tx.kind
@@ -167,6 +187,17 @@ function TransactionBody({ tx }: { tx: SuiTransaction }) {
       ? failedInstructionOffset(fx.executionError?.message)
       : null
   const [inputsOpen, setInputsOpen] = useState(false)
+  const ptbCommands = ptb?.commands.nodes
+  const ptbInputs = ptb?.inputs.nodes
+  const names = useMemo(
+    () => (ptbCommands && ptbInputs ? programVarNames(ptbCommands, ptbInputs) : NO_NAMES),
+    [ptbCommands, ptbInputs],
+  )
+  const spends = useMemo(() => (ptbInputs ? allowanceSpends(ptbInputs) : []), [ptbInputs])
+  const hasAllowanceInput = useMemo(
+    () => !!ptbInputs?.some((inp) => inputAllowanceRole(inp) != null),
+    [ptbInputs],
+  )
   // Bumped when the user clicks the error's `(instruction N)` link — the failed
   // command's disassembly watches it to open + scroll to the offending line.
   const [asmFocus, setAsmFocus] = useState(0)
@@ -175,6 +206,8 @@ function TransactionBody({ tx }: { tx: SuiTransaction }) {
     <AbortFocusContext.Provider
       value={{ failedCommand, failedInstruction, nonce: asmFocus }}
     >
+    <ProgramNamesContext.Provider value={names}>
+    <PasTxContext.Provider value={pas}>
     <div className="space-y-6">
       <Panel>
         <PanelSection>
@@ -185,6 +218,16 @@ function TransactionBody({ tx }: { tx: SuiTransaction }) {
             <Field label="Sender">
               {tx.sender ? <AddressLink value={tx.sender.address} /> : <Muted>—</Muted>}
             </Field>
+            {spends.length > 0 && (
+              <Field label="Allowance">
+                <AllowanceSpends spends={spends} />
+              </Field>
+            )}
+            {pas && (
+              <Field label="PAS">
+                <PasActions pas={pas} />
+              </Field>
+            )}
           </FieldGrid>
 
           <div className="border-line mt-4 grid grid-cols-2 gap-x-6 gap-y-3 border-t pt-4 font-mono text-xs sm:grid-cols-4">
@@ -315,6 +358,7 @@ function TransactionBody({ tx }: { tx: SuiTransaction }) {
               >
                 <span className="panel-label">Inputs</span>
                 <span className="text-muted group-hover:text-primary flex items-center gap-1.5 font-mono text-xs transition-colors">
+                  {hasAllowanceInput && <span className="text-primary">allowance ·</span>}
                   {ptb.inputs.nodes.length}
                   {ptb.inputs.pageInfo.hasNextPage ? '+' : ''}
                   {inputsOpen ? <ChevronUp size={13} /> : <ChevronDown size={13} />}
@@ -325,7 +369,11 @@ function TransactionBody({ tx }: { tx: SuiTransaction }) {
                   <ol className="divide-line mt-3 divide-y font-mono text-xs">
                     {ptb.inputs.nodes.map((input, i) => (
                       <MenuRow key={i} className="items-stretch">
-                        <span className="text-secondary w-16 shrink-0">input{i}</span>
+                        <InputRowLabel
+                          ix={i}
+                          input={input}
+                          className={hasAllowanceInput ? 'w-32' : 'w-16'}
+                        />
                         <div className="min-w-0 flex-1">
                           <InputValue input={input} />
                         </div>
@@ -361,6 +409,8 @@ function TransactionBody({ tx }: { tx: SuiTransaction }) {
         </Panel>
       )}
     </div>
+    </PasTxContext.Provider>
+    </ProgramNamesContext.Provider>
     </AbortFocusContext.Provider>
   )
 }
@@ -414,6 +464,20 @@ function StatusPill({ status }: { status: 'SUCCESS' | 'FAILURE' }) {
  */
 function InputValue({ input }: { input: TxInput }) {
   const type = inputType(input)
+  const role = inputAllowanceRole(input)
+  const roleTag =
+    role === 'allowance' ? (
+      <Tag signal>allowance</Tag>
+    ) : role === 'cap' ? (
+      <Tag signal>allowance cap</Tag>
+    ) : null
+  // pas: an Account / Policy / PolicyCap / Namespace / Templates input, by kind.
+  const pasKind = pasTypeKind(namedInputType(input))
+  const pasTag = pasKind && (
+    <Tag signal title={PAS_TYPE_TAG[pasKind].title}>
+      {PAS_TYPE_TAG[pasKind].tag}
+    </Tag>
+  )
 
   const header = (() => {
     switch (input.__typename) {
@@ -435,6 +499,8 @@ function InputValue({ input }: { input: TxInput }) {
         return (
           <span className="flex flex-wrap items-center gap-2">
             <Tag>object</Tag>
+            {roleTag}
+            {pasTag}
             <LinkedHash value={input.object.address} />
             {input.object.version != null && (
               <span className="text-muted">v{input.object.version}</span>
@@ -445,6 +511,8 @@ function InputValue({ input }: { input: TxInput }) {
         return (
           <span className="flex flex-wrap items-center gap-2">
             <Tag>shared</Tag>
+            {roleTag}
+            {pasTag}
             <LinkedHash value={input.address} />
             <span className="text-muted">
               v{input.initialSharedVersion} · {input.mutable ? 'mutable' : 'read-only'}
@@ -455,24 +523,34 @@ function InputValue({ input }: { input: TxInput }) {
         return (
           <span className="flex flex-wrap items-center gap-2">
             <Tag>receiving</Tag>
+            {roleTag}
+            {pasTag}
             <LinkedHash value={input.object.address} />
             {input.object.version != null && (
               <span className="text-muted">v{input.object.version}</span>
             )}
           </span>
         )
-      case 'BalanceWithdraw':
+      case 'BalanceWithdraw': {
+        // From an allowance the funds are someone else's: tagged as such, with
+        // the funder and the allowance as linked lines of their own.
+        const src = input.source
+        const fromAllowance = src.kind === 'allowance'
         return (
-          <span className="flex flex-wrap items-center gap-2">
-            <Tag>withdraw</Tag>
-            {input.amount != null && (
-              <span className="text-text">
-                {withdrawAmountText(input.amount, input.type?.repr)}
-              </span>
-            )}
-            <WithdrawSourceText source={input.source} />
+          <span className="flex flex-col gap-1">
+            <span className="flex flex-wrap items-center gap-2">
+              <Tag signal={fromAllowance}>{fromAllowance ? 'allowance' : 'withdraw'}</Tag>
+              {input.amount != null && (
+                <span className="text-text">
+                  {withdrawAmountText(input.amount, input.type?.repr)}
+                </span>
+              )}
+              {!fromAllowance && <span className="text-muted">from {src.kind}</span>}
+            </span>
+            {fromAllowance && <AllowanceSpends spends={[src]} />}
           </span>
         )
+      }
     }
   })()
 
@@ -496,24 +574,6 @@ function withdrawAmountText(amount: string, typeRepr: string | undefined): strin
     return formatNumber(BigInt(amount))
   } catch {
     return amount
-  }
-}
-
-/** Whose balance a withdraw input draws from — allowance and funder linked. */
-function WithdrawSourceText({ source }: { source: WithdrawSource }) {
-  switch (source.kind) {
-    case 'sender':
-      return <span className="text-muted">from sender</span>
-    case 'sponsor':
-      return <span className="text-muted">from sponsor</span>
-    case 'allowance':
-      return (
-        <span className="text-muted flex flex-wrap items-center gap-1.5">
-          via allowance <LinkedHash value={source.allowance} />
-          <span>·</span>
-          funder <AddressLink value={source.funder} />
-        </span>
-      )
   }
 }
 
@@ -590,13 +650,11 @@ function ProgramPanel({
   const sdk = useMemo(() => buildSdkProgram(commands, inputs), [commands, inputs])
   const cli = useMemo(() => buildCliProgram(commands, inputs), [commands, inputs])
   const script = useMemo(() => programToText(commands, inputs), [commands, inputs])
-  const names = useMemo(() => programVarNames(commands, inputs), [commands, inputs])
   const copyValue = tab === 'sdk' ? sdk : tab === 'cli' ? cli : script
   const copyLabel =
     tab === 'sdk' ? 'Copy as TS SDK' : tab === 'cli' ? 'Copy CLI command' : 'Copy script'
 
   return (
-    <ProgramNamesContext.Provider value={names}>
     <Panel>
       <PanelSection
         label="Program"
@@ -644,7 +702,6 @@ function ProgramPanel({
         )}
       </PanelSection>
     </Panel>
-    </ProgramNamesContext.Provider>
   )
 }
 
@@ -728,6 +785,7 @@ function CommandStatement({
         )}
         <CallExpr cmd={cmd} inputs={inputs} commands={commands} />
         <span className="text-muted">;</span>
+        <PasScriptMark index={index} />
         {cmd.__typename === 'MoveCallCommand' && cmd.function && (
           <MoveCallAsm fn={cmd.function} cmdIndex={index} />
         )}
@@ -967,7 +1025,8 @@ function PkgLink({ address }: { address: string }) {
   )
 }
 
-/** A reference to a command argument: `gas`, `resN`, or `inputN` — each with a hover card. */
+/** A reference to a command argument: `gas`, `resN`, or an input by name — each
+ * with a hover card. An allowance-backed input wears `ALLOWANCE_TOKEN`. */
 function ArgToken({
   arg,
   inputs,
@@ -990,17 +1049,23 @@ function ArgToken({
     return <ResultToken cmd={arg.cmd} ix={arg.ix} commands={commands} />
   }
   const input = inputs[arg.ix]
+  const allowance = inputAllowanceRole(input) != null
   return (
     <HoverCard card={<InputCard ix={arg.ix} input={input} />}>
-      <span className="text-secondary cursor-help underline decoration-dotted underline-offset-2">
+      <span
+        className={cn(
+          'cursor-help underline decoration-dotted underline-offset-2',
+          allowance ? ALLOWANCE_TOKEN : 'text-secondary',
+        )}
+      >
         <InputName ix={arg.ix} />
       </span>
     </HoverCard>
   )
 }
 
-/** An object input's variable name (`coin_sui`, `kiosk`, …) when it has one, else
- * the generic `inputN`. */
+/** An input's variable name (`coin_sui`, `kiosk`, `allowance_sui`, …) when it has
+ * one, else the generic `inputN`. */
 function InputName({ ix }: { ix: number }) {
   const { inputs } = useContext(ProgramNamesContext)
   return <>{inputs.get(ix) ?? `input${ix}`}</>
@@ -1030,10 +1095,13 @@ function ResultToken({
 
 /** Hover card body for an input — its kind, value, and type (all links live). */
 function InputCard({ ix, input }: { ix: number; input: TxInput | undefined }) {
+  const allowance = inputAllowanceRole(input) != null
   return (
     <div className="space-y-2">
-      <div className="text-secondary">
-        <InputName ix={ix} />
+      <div>
+        <span className={allowance ? ALLOWANCE_TOKEN : 'text-secondary'}>
+          <InputName ix={ix} />
+        </span>
       </div>
       {input ? (
         <InputValue input={input} />
@@ -1550,7 +1618,9 @@ function Events({ fx }: { fx: NonNullable<SuiTransaction['effects']> }) {
                     <TypeLink type={e.contents.type.repr} />
                   </div>
                 )}
-                {e.contents != null && <JsonBlock value={e.contents.json} />}
+                {e.contents != null && (
+                  <PasEventLine event={e} fallback={<JsonBlock value={e.contents.json} />} />
+                )}
               </li>
             ))}
           </ul>
@@ -1579,10 +1649,50 @@ function Events({ fx }: { fx: NonNullable<SuiTransaction['effects']> }) {
   )
 }
 
-function Tag({ children }: { children: ReactNode }) {
+/** An input's kind tag; `signal` gives it the badge's phosphor (allowances,
+ * PAS objects). */
+function Tag({
+  children,
+  signal = false,
+  title,
+}: {
+  children: ReactNode
+  signal?: boolean
+  title?: string
+}) {
   return (
-    <span className="border-line text-muted border px-1.5 py-0.5 text-[0.6875rem] lowercase">
+    <span
+      title={title}
+      className={cn(
+        'border px-1.5 py-0.5 text-[0.6875rem] lowercase',
+        signal ? 'border-primary/45 bg-primary/10 text-primary' : 'border-line text-muted',
+      )}
+    >
       {children}
+    </span>
+  )
+}
+
+/** An Inputs-panel row label: `inputN`, or for an allowance-backed input its
+ * variable name in the script's allowance chip, `inputN` beneath. */
+function InputRowLabel({
+  ix,
+  input,
+  className,
+}: {
+  ix: number
+  input: TxInput
+  className: string
+}) {
+  if (inputAllowanceRole(input) == null) {
+    return <span className={cn('text-secondary shrink-0', className)}>input{ix}</span>
+  }
+  return (
+    <span className={cn('flex shrink-0 flex-col items-start gap-0.5', className)}>
+      <span className={cn(ALLOWANCE_TOKEN, 'max-w-full truncate')}>
+        <InputName ix={ix} />
+      </span>
+      <span className="text-muted">input{ix}</span>
     </span>
   )
 }

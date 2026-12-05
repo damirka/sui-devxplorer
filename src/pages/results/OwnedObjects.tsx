@@ -20,6 +20,7 @@ import {
   Loader2,
   Lock,
   Package,
+  ShieldCheck,
   Stamp,
   X,
 } from 'lucide-react'
@@ -81,6 +82,8 @@ import {
   walrusBlobStatus,
   WalrusBlobRow,
 } from '@/walrus'
+// pas: the "pas policy caps" view — predicate, filter, and row live in src/pas.
+import { isPasPolicyCapType, pasCoinType, pasPolicyCapFilter, PasPolicyCapRow } from '@/pas'
 
 /* ── type predicates ─────────────────────────────────────────────────────── */
 
@@ -150,6 +153,7 @@ type ViewKind =
   | 'staked'
   | 'allowances'
   | 'walrus'
+  | 'pas'
   | 'displays'
   | 'capabilities'
 
@@ -233,6 +237,14 @@ const VIEWS: ViewSpec[] = [
     title: 'all Walrus blob::Blob objects owned here — each dated through the Walrus epoch clock',
     icon: <Database size={13} />,
     match: isWalrusBlobType,
+  },
+  {
+    kind: 'pas',
+    label: 'PAS policy caps',
+    chip: 'pas policy caps',
+    title: 'PAS PolicyCap objects held here — the permissioned currencies whose policies this address can edit',
+    icon: <ShieldCheck size={13} />,
+    match: isPasPolicyCapType,
   },
   {
     kind: 'displays',
@@ -443,6 +455,8 @@ function OwnedPane({
       // The registry knows the network's blob type; the scan's repr covers a
       // custom endpoint pointed at a network it doesn't know.
       return <WalrusBlobsView network={network} id={id} type={scanType(isWalrusBlobType)} />
+    case 'pas':
+      return <PasPolicyCapsView network={network} id={id} type={pasPolicyCapFilter(network, scanType(isPasPolicyCapType))} />
   }
 }
 
@@ -870,6 +884,38 @@ function WalrusBlobsView({ network, id, type }: { network: Network; id: string; 
       statusOf={(b) => walrusBlobStatus(b, state)}
       facetOrder={['active', 'uncertified', 'expired']}
       renderRow={(b, i) => <WalrusBlobRow key={b.id} n={i + 1} blob={b} state={state} now={now} />}
+    />
+  )
+}
+
+/** pas: the PAS PolicyCaps held, server-paged on the base type (any
+ *  currency): each with its currency and → its policy. See src/pas. */
+function PasPolicyCapsView({ network, id, type }: { network: Network; id: string; type: string | null }) {
+  const spec = viewSpec('pas')
+  const list = usePagedList<OwnedObject>(
+    `${network}|${id}|pas:${type}`,
+    (args, signal) => fetchOwnedPage(network, id, { ...args, type }, signal),
+    { enabled: type != null },
+  )
+  const metas = useCoinMetas(
+    network,
+    list.items.map((o) => pasCoinType(o.type)),
+  )
+  return (
+    <PagedView
+      label={spec.label}
+      chip={{ label: spec.chip }}
+      list={list}
+      empty="no pas policy caps held."
+      renderRow={(o, i) => (
+        <PasPolicyCapRow
+          key={o.address}
+          n={i + 1}
+          id={o.address}
+          type={o.type}
+          meta={metas.get(pasCoinType(o.type) ?? '')}
+        />
+      )}
     />
   )
 }

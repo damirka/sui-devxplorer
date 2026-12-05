@@ -1,6 +1,7 @@
 import { Fragment, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
 import { AddressLink } from '@/components/ui/AddressLink'
+import { Badge } from '@/components/ui/Badge'
 import { ErrorText } from '@/components/ui/ErrorText'
 import { Field, FieldGrid, Muted } from '@/components/ui/Field'
 import { SkeletonLines } from '@/components/ui/Skeleton'
@@ -15,12 +16,18 @@ import { cn } from '@/lib/cn'
 import { truncateMiddle } from '@/lib/search'
 import { formatNumber, formatSui, formatTimestamp } from '@/lib/format'
 import {
+  allowanceSpends,
+  commandArguments,
   failedCommandIndex,
   fetchTransaction,
   type MoveFn,
   type SuiTransaction,
   type TxCommand,
 } from '@/lib/transaction'
+import { AllowanceSpends } from './AllowanceSpends'
+// pas: a one-line PAS summary and each command's PAS role.
+import { usePasTransaction } from '@/pas/usePasTransaction'
+import { PasCommandBadge, PasQuickSummary } from '@/pas/components/PasTransaction'
 
 /**
  * A transaction's quick look — the panel that opens under a row of any
@@ -70,6 +77,11 @@ function TransactionSummary({ tx }: { tx: SuiTransaction }) {
   // The command the PTB aborted in, when the error names one (`Error in 20th
   // command, …`) — the same red flag the full view's script puts on it.
   const failedCommand = fx?.status === 'FAILURE' ? failedCommandIndex(err?.message) : null
+  // Funds spent under allowances granted to the sender, and the withdraw inputs
+  // carrying them — so the commands they're passed to can be flagged.
+  const spends = ptb ? allowanceSpends(ptb.inputs.nodes) : []
+  const spendInputs = new Set(spends.flatMap((s) => s.inputs))
+  const pas = usePasTransaction(tx)
 
   return (
     <div className="space-y-5">
@@ -114,6 +126,16 @@ function TransactionSummary({ tx }: { tx: SuiTransaction }) {
         <Field label="gas owner">
           {gas?.gasSponsor ? <AddressLink value={gas.gasSponsor.address} /> : <Muted>—</Muted>}
         </Field>
+        {spends.length > 0 && (
+          <Field label="allowance">
+            <AllowanceSpends spends={spends} />
+          </Field>
+        )}
+        {pas && (
+          <Field label="pas">
+            <PasQuickSummary pas={pas} />
+          </Field>
+        )}
       </FieldGrid>
 
       {errorLines.length > 0 && (
@@ -151,6 +173,9 @@ function TransactionSummary({ tx }: { tx: SuiTransaction }) {
             <ol className="divide-line divide-y font-mono text-xs">
               {ptb.commands.nodes.map((cmd, i) => {
                 const failed = i === failedCommand
+                const usesAllowance = commandArguments(cmd).some(
+                  (a) => a.__typename === 'Input' && spendInputs.has(a.ix),
+                )
                 return (
                   <MenuRow
                     key={i}
@@ -160,6 +185,12 @@ function TransactionSummary({ tx }: { tx: SuiTransaction }) {
                   >
                     <RowIndex n={i} className={failed ? 'text-danger' : undefined} />
                     <CommandSummary cmd={cmd} />
+                    {usesAllowance && (
+                      <Badge title="passes funds withdrawn under an allowance granted to the sender">
+                        allowance
+                      </Badge>
+                    )}
+                    <PasCommandBadge role={pas?.roles.get(i)} />
                   </MenuRow>
                 )
               })}

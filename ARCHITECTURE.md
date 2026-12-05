@@ -255,6 +255,66 @@ Two facts the module encodes that aren't obvious from the contracts:
   into memory — **capped at 500 with a load-all** (`useOwnedWalrusBlobs`),
   since a publisher holds tens of thousands.
 
+## PAS: a self-contained module (`src/pas/`)
+
+PAS (Permissioned Asset Standard, MVR `@pas/pas`) is built the same way as
+Walrus. `src/pas/registry.ts` holds the per-network package id (v1 on both
+networks, so also the original id), the Namespace and Templates shared
+singletons and the package's UpgradeCap, with header tags and keywords (`pas`,
+`pas-package`, `pas-namespace`, `pas-templates`). `types.ts` has the
+predicates (matched against every deployment's package id) and the Account /
+Policy decoders; a Policy's `required_approvals` holds `TypeName` strings
+without `0x`, which `typeNameToRepr` restores so `TypeLink` works.
+
+The seams, each marked `// pas:` — `lib/aliases.ts` (`pasAliases()`),
+`ObjectView` (`PasTags` + `PasNote`), `OwnedObjects` (the "pas policy caps"
+view), `TransactionView` and `TransactionQuickLook` (below). What the header
+shows: an Account's owner and namespace (its funds are address balances on the
+Account's own id, so the generic Balances panel covers them); a Policy's
+currency, clawback flag, PolicyCap and the action → witness-types table; a
+PolicyCap's currency and Policy; on the Namespace and the package, the
+network-wide Policy / Account lists (`fetchObjectsByType` with `json: true`),
+collapsed and fetched only when opened; on an address, a `pas account →` tag.
+
+PAS ids are `derived_object` ids, so `derive.ts` computes them with the SDK's
+`deriveObjectID` instead of asking the chain — verified against live objects
+on both networks:
+
+- Account: parent Namespace, key `keys::AccountKey(owner)` (BCS address).
+- Policy: parent Namespace, key `keys::PolicyKey<0x2::balance::Balance<C>>`.
+- PolicyCap: parent the Policy, key `policy::PolicyCapKey`.
+
+So Policy ↔ PolicyCap links cost no request (the cap → policy link is shown
+only when the cap derives back from it). A derived Account id says nothing
+about existence: the address tag checks on click (`pasAccountExists`, one
+memoised `fetchObjectTypes`) and opens the Account or says there is none.
+The testnet package has no `events` module; mainnet emits
+`events::FundsSent` / `FundsUnlocked` / `FundsClawback`.
+
+**Transactions.** `transaction.ts#pasTransaction` reads a fetched transaction
+in PAS terms, with no request: null unless it calls the active network's PAS
+package (by id, or a known PAS function whose signature names the original
+id's types — a later version) or carries a PAS event, so other transactions
+pay one pass over commands and event types. It yields command roles — `pas`
+for PAS calls, `pas approval` for a non-PAS call taking the `Request` result of
+`send_balance` / `unsafe_send_balance` / `unlock_balance` / `clawback_balance`
+(the issuer's approval, found by result flow), `pas auth` for a non-PAS call
+taking a `new_auth` result — and actions: sends, unlocks, clawbacks, account
+creation, policy setup and approval changes, the sender's Auth handed to
+another package. Funds actions come from the events (they carry owner
+addresses) when all are loaded or the commands show no movement, else from the
+commands: the pure `u64` / `address`
+arguments and the coin type argument. Object inputs carry only their type, so
+an Account input's owner is found by deriving the Account id of each address
+the transaction names (sender, pure address inputs, owners of accounts it
+creates); with no match the Account is shown instead. `usePasTransaction` adds
+the coins' metadata (`useCoinMetas`, session-cached — the one lookup a PAS
+transaction adds) and `PasTxContext` carries it into the view: `pas` /
+`clawback` header badges (clawback in alarm red), a PAS summary field, role
+badges in the script, PAS object inputs tagged by kind, the funds events
+decoded in place of their JSON. The quick look shows one PAS line (the action,
+or counts per kind) and the role badges.
+
 ## Transaction bytes: the SDK schema must track the network
 
 `lib/transaction.ts` decodes a programmable transaction's inputs and commands

@@ -15,6 +15,7 @@ import { gqlRequest } from './graphql'
 import { escapeRegExp } from './format'
 import { fetchObjectTypes } from './object'
 import { primeSuinsNames } from './suins'
+import { isAllowanceCapType, isAllowanceType } from './allowance'
 import { netGasUsed, type GasSummary } from './gas'
 import { mapBackwardPage, type Page, type PageArgs } from './pagination'
 import type { MoveFunctionSignature } from './move'
@@ -1071,6 +1072,46 @@ export function inputType(input: TxInput): string | null {
   }
 }
 
+/** What an input is to a native allowance (`0x2::allowance`): funds withdrawn
+ *  under one (`spend`), the shared `Allowance` object itself, or an
+ *  `AllowanceCap`. The object roles read the type the fetch resolved for every
+ *  object input, so an input whose type didn't resolve has no role. */
+export type InputAllowanceRole = 'spend' | 'allowance' | 'cap'
+
+export function inputAllowanceRole(input: TxInput | undefined): InputAllowanceRole | null {
+  if (!input) return null
+  if (input.__typename === 'BalanceWithdraw') {
+    return input.source.kind === 'allowance' ? 'spend' : null
+  }
+  const type = namedInputType(input)
+  if (isAllowanceType(type)) return 'allowance'
+  if (isAllowanceCapType(type)) return 'cap'
+  return null
+}
+
+/** A programmable transaction's spend from a funder's balance under an
+ *  allowance granted to the sender. */
+export interface AllowanceSpend {
+  funder: string
+  allowance: string
+  /** The withdraw inputs drawing on this allowance. */
+  inputs: number[]
+}
+
+/** The allowances a programmable transaction spends from, one entry per
+ *  allowance object, in input order. */
+export function allowanceSpends(inputs: TxInput[]): AllowanceSpend[] {
+  const byAllowance = new Map<string, AllowanceSpend>()
+  inputs.forEach((inp, i) => {
+    if (inp.__typename !== 'BalanceWithdraw' || inp.source.kind !== 'allowance') return
+    const { funder, allowance } = inp.source
+    const entry = byAllowance.get(allowance)
+    if (entry) entry.inputs.push(i)
+    else byAllowance.set(allowance, { funder, allowance, inputs: [i] })
+  })
+  return [...byAllowance.values()]
+}
+
 /** CamelCase / PascalCase → snake_case (`PersonalKioskCap` → `personal_kiosk_cap`;
  * all-caps tokens collapse: `SUI` → `sui`, `USDC` → `usdc`). */
 export function snakeCase(name: string): string {
@@ -1101,9 +1142,10 @@ export function typeVarName(repr: string | null): string | null {
   return snakeCase(struct)
 }
 
-/** The Move type of an *object* input (Owned/Shared/Receiving) — the only inputs
- * we name. Pure values, decoded `MoveValue`s, and balance withdraws aren't named
- * (they read better as their literal value), so they return null. */
+/** The Move type of an *object* input (Owned/Shared/Receiving) — what the
+ * program forms name inputs by. Pure values, decoded `MoveValue`s, and balance
+ * withdraws return null: values read better as their literal, and the one
+ * withdraw that gets a name (from an allowance) is named in `programVarNames`. */
 export function namedInputType(input: TxInput): string | null {
   switch (input.__typename) {
     case 'OwnedOrImmutable':

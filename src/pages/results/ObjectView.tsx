@@ -65,6 +65,10 @@ import {
 // out of this view's import graph.
 import { WalrusTags } from '@/walrus/components/WalrusTags'
 import { WalrusNote } from '@/walrus/components/WalrusNote'
+// pas: header tags (with an address's way to its PAS Account) + the callout
+// under the header (see src/pas). Imported directly, as with Walrus.
+import { PasTags } from '@/pas/components/PasTags'
+import { PasNote } from '@/pas/components/PasNote'
 
 // The Sui system state at 0x5 gets a full callout — it backs the validators
 // dashboard, which the callout links to. Its inner value (the versioned
@@ -420,6 +424,13 @@ export function ObjectView({
             )}
             {suins && <Badge kind="suins">suins</Badge>}
             <WalrusTags value={value} type={objType} isPackage={isPackage} />
+            <PasTags
+              value={value}
+              type={objType}
+              json={obj?.asMoveObject?.contents?.json}
+              isPackage={isPackage}
+              isAddress={isAddress}
+            />
             {bridgePaused != null && (
               <Badge
                 tone={bridgePaused ? 'danger' : undefined}
@@ -449,6 +460,7 @@ export function ObjectView({
       )}
 
       <WalrusNote value={value} type={objType} json={obj?.asMoveObject?.contents?.json} isPackage={isPackage} />
+      <PasNote value={value} type={objType} json={obj?.asMoveObject?.contents?.json} isPackage={isPackage} />
 
       {loading && (
         <Panel>

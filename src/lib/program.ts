@@ -21,7 +21,8 @@ import {
 
 /** Variable names for a PTB's object inputs and command results. */
 export interface ProgramNames {
-  /** Object-input index → name (`coin_sui`, `kiosk`, …). */
+  /** Input index → name: object inputs (`coin_sui`, `kiosk`, …) and
+   *  withdrawals from an allowance (`allowance_sui`). */
   inputs: Map<number, string>
   /** Command index → its result binding's name. */
   results: Map<number, string>
@@ -30,8 +31,10 @@ export interface ProgramNames {
 /**
  * Name a PTB's object inputs and command results from their types — snake_case
  * of each one's struct (`coin_sui`, `kiosk`, …; see `typeVarName`), numbered when
- * a name recurs. Inputs and results share one namespace so no two bindings
- * collide; a result whose return type can't be resolved falls back to `resN`.
+ * a name recurs. A withdrawal from an allowance is named `allowance_<coin>` so
+ * the funds spent on someone else's behalf stand out wherever they're passed.
+ * Inputs and results share one namespace so no two bindings collide; a result
+ * whose return type can't be resolved falls back to `resN`.
  */
 export function programVarNames(
   commands: TxCommand[],
@@ -43,7 +46,7 @@ export function programVarNames(
 
   const inputBase = new Map<number, string>()
   inputs.forEach((inp, i) => {
-    const name = typeVarName(namedInputType(inp))
+    const name = inputVarBase(inp)
     if (name) inputBase.set(i, name)
   })
   const resultBase = new Map<number, string>()
@@ -73,6 +76,16 @@ export function programVarNames(
   inputBase.forEach((base, i) => names.inputs.set(i, numbered(base)))
   resultBase.forEach((base, i) => names.results.set(i, numbered(base)))
   return names
+}
+
+/** An input's unnumbered variable name, or null for one read as its literal. */
+function inputVarBase(inp: TxInput): string | null {
+  if (inp.__typename === 'BalanceWithdraw') {
+    if (inp.source.kind !== 'allowance') return null
+    const coin = typeVarName(inp.type?.repr ?? null)
+    return coin ? `allowance_${coin}` : 'allowance'
+  }
+  return typeVarName(namedInputType(inp))
 }
 
 /** The type a command's whole result carries — `return[0]` for a MoveCall, the
@@ -114,11 +127,13 @@ export function programToText(commands: TxCommand[], inputs: TxInput[]): string 
   const typeArgsByCmd = resolveTypeArguments(commands, inputs, inferredPure)
   const used = usedResults(commands)
   const names = programVarNames(commands, inputs)
-  // Declare each named (object) input up front so the statements read by name;
-  // pure values stay inlined at their argument position.
+  // Declare each named input (objects, allowance withdrawals) up front so the
+  // statements read by name; pure values stay inlined at their argument position.
   const decls = inputs.flatMap((inp, i) => {
     const name = names.inputs.get(i)
-    return name ? [`${name} = ${objectAddr(inp)};`] : []
+    if (!name) return []
+    const value = inp.__typename === 'BalanceWithdraw' ? withdrawText(inp) : objectAddr(inp)
+    return [`${name} = ${value};`]
   })
   const stmts = commands.map(
     (cmd, i) =>
