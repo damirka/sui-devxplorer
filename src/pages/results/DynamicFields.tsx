@@ -140,9 +140,18 @@ export function DynamicFields({
                       <span className="border-line text-muted shrink-0 border px-1.5 py-0.5 text-[0.625rem] tracking-wide uppercase">
                         derived
                       </span>
-                      <span className="text-primary group-hover:underline">
-                        {derivedType ? formatType(derivedType) : truncateMiddle(derived)}
-                      </span>
+                      <HoverCard
+                        className="min-w-0"
+                        card={
+                          <span className="text-text break-all">
+                            {derivedType ?? derived}
+                          </span>
+                        }
+                      >
+                        <span className="text-primary block truncate group-hover:underline">
+                          {derivedType ? formatType(derivedType) : truncateMiddle(derived)}
+                        </span>
+                      </HoverCard>
                       {derivedType && (
                         <span className="hash text-muted ml-auto shrink-0">
                           {truncateMiddle(derived)}
@@ -235,9 +244,14 @@ function VersionedInnerPanel({ versioned }: { versioned: VersionedRef }) {
             title={`open ${inner.id}`}
             className={menuRowClass({ hover: true, className: 'group -mx-2 gap-2 px-2 font-mono text-xs' })}
           >
-            <span className="text-primary group-hover:underline">
-              {inner.type ? formatType(inner.type) : 'inner value'}
-            </span>
+            <HoverCard
+              className="min-w-0"
+              card={<span className="text-text break-all">{inner.type ?? inner.id}</span>}
+            >
+              <span className="text-primary block truncate group-hover:underline">
+                {inner.type ? formatType(inner.type) : 'inner value'}
+              </span>
+            </HoverCard>
             <span className="hash text-muted ml-auto shrink-0 truncate" title={inner.id}>
               {truncateMiddle(inner.id)}
             </span>
