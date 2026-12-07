@@ -1439,14 +1439,61 @@ export interface ObjectRemoval {
   sender?: string | null
   status?: string | null
   gas?: bigint | null
+  /** The removing tx's changed objects with their contents after it (first
+   *  page of 50) — only when asked for with `{ contents: true }`. */
+  objects?: ObjectStateAfterTx[]
+}
+
+/** A changed object's state after a transaction. */
+export interface ObjectStateAfterTx {
+  address: string
+  /** Type repr; null for a package. */
+  type: string | null
+  /** The parent id when the object is object-owned (a dynamic field's parent). */
+  parent: string | null
+  json: unknown
+}
+
+// A changed object's state after a transaction: its type and contents, and the
+// parent id when it's object-owned (a dynamic field's parent).
+const OUTPUT_STATE_FIELDS = `
+  owner { __typename ... on ObjectOwner { parent: address { address } } }
+  asMoveObject { contents { type { repr } json } }
+`
+
+interface OutputStateNode {
+  address: string
+  outputState?: {
+    owner: { __typename: string; parent?: { address: string } } | null
+    asMoveObject: { contents: { type: { repr: string }; json: unknown } | null } | null
+  } | null
+}
+
+/** Changed objects that still exist after the tx, in {@link ObjectStateAfterTx} form. */
+function objectStatesAfter(nodes: OutputStateNode[]): ObjectStateAfterTx[] {
+  return nodes.flatMap((n) => {
+    const out = n.outputState
+    if (!out) return []
+    const contents = out.asMoveObject?.contents ?? null
+    return [
+      {
+        address: n.address,
+        type: contents?.type.repr ?? null,
+        parent: out.owner?.parent?.address ?? null,
+        json: contents?.json ?? null,
+      },
+    ]
+  })
 }
 
 // The last transaction to affect an object is, for an object that's now gone,
 // the one that removed it — nothing can touch an object after it's deleted or
 // wrapped. `affectedObject` captures deletes, so `last: 1` is that removal tx.
-// `objectChanges` on it tells deletion apart from wrapping (idDeleted).
+// `objectChanges` on it tells deletion apart from wrapping (idDeleted); with
+// `$contents`, each changed object's state after the tx comes along too, so a
+// caller can find the object a wrapped one went into.
 const OBJECT_REMOVAL_QUERY = `
-query ObjectRemoval($id: SuiAddress!) {
+query ObjectRemoval($id: SuiAddress!, $contents: Boolean = false) {
   transactions(last: 1, filter: { affectedObject: $id }) {
     nodes {
       digest
@@ -1455,7 +1502,9 @@ query ObjectRemoval($id: SuiAddress!) {
         status
         timestamp
         gasEffects { gasSummary { computationCost storageCost storageRebate } }
-        objectChanges(first: 50) { nodes { address idDeleted } }
+        objectChanges(first: 50) {
+          nodes { address idDeleted outputState @include(if: $contents) {${OUTPUT_STATE_FIELDS}} }
+        }
       }
     }
   }
@@ -1473,6 +1522,7 @@ export async function fetchObjectRemovalTx(
   network: Network,
   id: string,
   signal?: AbortSignal,
+  opts: { contents?: boolean } = {},
 ): Promise<ObjectRemoval | null> {
   const { data } = await gqlRequest<{
     transactions: {
@@ -1483,16 +1533,15 @@ export async function fetchObjectRemovalTx(
           status: string | null
           timestamp: string | null
           gasEffects: { gasSummary: GasSummary | null } | null
-          objectChanges: { nodes: { address: string; idDeleted: boolean | null }[] }
+          objectChanges: { nodes: (OutputStateNode & { idDeleted: boolean | null })[] }
         } | null
       }[]
     }
-  }>(network, OBJECT_REMOVAL_QUERY, { id }, signal)
+  }>(network, OBJECT_REMOVAL_QUERY, { id, contents: !!opts.contents }, signal)
   const n = data.transactions.nodes[0]
   if (!n) return null
-  const deleted = (n.effects?.objectChanges.nodes ?? []).some(
-    (c) => c.address === id && !!c.idDeleted,
-  )
+  const changes = n.effects?.objectChanges.nodes ?? []
+  const deleted = changes.some((c) => c.address === id && !!c.idDeleted)
   return {
     digest: n.digest,
     timestamp: n.effects?.timestamp ?? null,
@@ -1500,7 +1549,29 @@ export async function fetchObjectRemovalTx(
     sender: n.sender?.address ?? null,
     status: n.effects?.status ?? null,
     gas: netGasUsed(n.effects?.gasEffects?.gasSummary),
+    ...(opts.contents ? { objects: objectStatesAfter(changes) } : {}),
   }
+}
+
+const TX_OBJECT_STATES_QUERY = `
+query TxObjectStates($digest: String!) {
+  transaction(digest: $digest) {
+    effects { objectChanges(first: 50) { nodes { address outputState {${OUTPUT_STATE_FIELDS}} } } }
+  }
+}
+`
+
+/** A transaction's changed objects with their state after it — the first page
+ *  of 50; empty when the transaction isn't found. */
+export async function fetchTxObjectStates(
+  network: Network,
+  digest: string,
+  signal?: AbortSignal,
+): Promise<ObjectStateAfterTx[]> {
+  const { data } = await gqlRequest<{
+    transaction: { effects: { objectChanges: { nodes: OutputStateNode[] } } | null } | null
+  }>(network, TX_OBJECT_STATES_QUERY, { digest }, signal)
+  return objectStatesAfter(data.transaction?.effects?.objectChanges.nodes ?? [])
 }
 
 // Sui caps a request's "dedicated store" sub-queries; each aliased `transactions`

@@ -1407,7 +1407,8 @@ query UpgradeCapState($address: SuiAddress!, $package: SuiAddress!) {
   }
   package(address: $package) {
     version
-    packageVersionsAfter(last: 1) { nodes { version } }
+    previousTransaction { digest }
+    packageVersionsAfter(last: 1) { nodes { version previousTransaction { digest } } }
   }
 }
 `
@@ -1473,10 +1474,12 @@ export interface PackageUpgradeCap {
    * the cap, and a cap used while live gets a new stored version — so a package
    * upgraded past the version recorded in the cap's *last stored* state was
    * upgraded from inside a wrapper. `{ from, to }` is that evidence (the cap's
-   * recorded version → the package's latest); null when there's no such
-   * upgrade, which leaves burned-vs-wrapped open.
+   * recorded version → the package's latest, and `digest` the transaction that
+   * published the latest version — the cap's wrapper is among its changed
+   * objects); null when there's no such upgrade, which leaves
+   * burned-vs-wrapped open.
    */
-  wrappedProof: { from: number; to: number } | null
+  wrappedProof: { from: number; to: number; digest: string | null } | null
 }
 
 /**
@@ -1537,21 +1540,26 @@ export async function fetchPackageUpgradeCap(
   // 3. The cap's *current* state — owner (it's often transferred away from the
   //    publisher) and version/policy, or non-existence if it was burned.
   type MoveContents = { contents: { type: { repr: string }; json: unknown } | null } | null
+  type PackageVersion = { version: number; previousTransaction: { digest: string } | null }
   const { data: state } = await gqlRequest<{
     object: { owner: ObjectOwner | null; asMoveObject: MoveContents } | null
     lastStored: { nodes: { asMoveObject: MoveContents }[] }
-    package: { version: number; packageVersionsAfter: { nodes: { version: number }[] } } | null
+    package: (PackageVersion & { packageVersionsAfter: { nodes: PackageVersion[] } }) | null
   }>(network, UPGRADE_CAP_STATE_QUERY, { address: capId, package: packageId }, signal)
   const obj = state.object
   if (!obj) {
     const last = state.lastStored.nodes[0]?.asMoveObject
     const stored = upgradeCapData(last?.contents?.type.repr ?? null, last?.contents?.json ?? null)
     const from = stored?.version != null ? Number(stored.version) : null
-    const to = Math.max(
-      state.package?.version ?? 0,
-      ...(state.package?.packageVersionsAfter.nodes.map((n) => n.version) ?? []),
-    )
-    const wrappedProof = from != null && to > from ? { from, to } : null
+    const latest = [
+      ...(state.package ? [state.package] : []),
+      ...(state.package?.packageVersionsAfter.nodes ?? []),
+    ].reduce<PackageVersion | null>((a, b) => (a && a.version >= b.version ? a : b), null)
+    const to = latest?.version ?? 0
+    const wrappedProof =
+      from != null && to > from
+        ? { from, to, digest: latest?.previousTransaction?.digest ?? null }
+        : null
     return { capId, exists: false, owner: null, version: null, policy: null, wrappedProof }
   }
   const cap = upgradeCapData(
