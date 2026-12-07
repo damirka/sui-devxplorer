@@ -9,6 +9,8 @@ import { normalizeSuiId } from '@/lib/search'
 import { ResultHeader } from './ResultHeader'
 import { PackageBody } from './PackageBody'
 import { MvrChip } from './MvrChip'
+// hashi: path tags for the Hashi package (see src/hashi).
+import { HashiPathTags } from '@/hashi/components/HashiPathTags'
 
 /**
  * Package view for a qualified path — `addr::module` or `addr::module::Type`
@@ -43,6 +45,8 @@ export function PackageView({ value }: { value: string }) {
           <>
             <LinkedHash value={packageId} />
             <MvrChip packageId={packageId} />
+            {/* hashi: tags for the Hashi package and the hBTC coin type. */}
+            <HashiPathTags packageId={packageId} module={moduleName} name={highlightType} />
           </>
         }
       />

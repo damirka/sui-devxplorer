@@ -29,11 +29,12 @@ const SUI_TYPE = normalizeSuiId('2') + '::sui::SUI'
  * where they'd fall in the (server-ordered, paginated) full balance list — and a
  * same-symbol look-alike can never take their spot.
  *
- * Keyed by network: only SUI shares a type across networks; WAL / USDC / NS each
- * have a network-specific package id, so a flat list pinned the wrong (or a
- * non-existent) coin off-mainnet. We only list ids we can pin with confidence —
- * mainnet's canonical tokens — and fall back to SUI-only elsewhere, since a wrong
- * id simply never matches (harmless) but shouldn't masquerade as the standard.
+ * Keyed by network: only SUI shares a type across networks; WAL / USDC / hBTC /
+ * NS each have a network-specific package id, so a flat list pinned the wrong
+ * (or a non-existent) coin off-mainnet. We only list ids we can pin with
+ * confidence — mainnet's canonical tokens, and hBTC on testnet — and fall back
+ * to SUI-only elsewhere, since a wrong id simply never matches (harmless) but
+ * shouldn't masquerade as the standard.
  */
 const STANDARD_TYPES_BY_NETWORK: Record<Network, string[]> = {
   mainnet: [
@@ -41,9 +42,15 @@ const STANDARD_TYPES_BY_NETWORK: Record<Network, string[]> = {
     '0x356a26eb9e012a68958082340d4c4116e7f55615cf27affcff209cf0ae544f59::wal::WAL',
     // Native (Circle) USDC on mainnet — NOT the older bridged coin.
     '0xdba34672e30cb065b1f93e3ab55318768fd6fef66c15942c9f7cb846e2f900e7::usdc::USDC',
+    // hBTC: native BTC held by the Hashi bridge.
+    '0xd30fb3f8914efdbeb7b8e85fae1d65dc584b44a1281f66737b92bb9f03a59d06::btc::BTC',
     '0x5145494a5f5100e645e4b0aa950fa6b68f614e8c59e17bc5ded3495123a79178::ns::NS',
   ],
-  testnet: [SUI_TYPE],
+  testnet: [
+    SUI_TYPE,
+    // hBTC on testnet (Hashi over Bitcoin Signet).
+    '0x5e0b99c31f691742acea5de4ca1bf53c398d5639fed6503a51ffe8035dc68485::btc::BTC',
+  ],
   devnet: [SUI_TYPE],
   custom: [SUI_TYPE],
 }
@@ -59,7 +66,7 @@ function rawBalance(raw: string): string {
 
 /**
  * An owner's coin balances, aggregated per coin type (`fetchBalances` sums them
- * server-side). The standard coins (SUI, WAL, USDC, NS) are fetched separately by
+ * server-side). The standard coins (SUI, WAL, USDC, hBTC, NS) are fetched separately by
  * exact type and pinned to the top — then filtered out of the paginated list
  * below so they're never shown twice. The aggregate `total` is the headline;
  * a tag says where the balance lives (coin objects, the address accumulator, or

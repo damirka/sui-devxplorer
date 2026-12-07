@@ -69,6 +69,10 @@ import { WalrusNote } from '@/walrus/components/WalrusNote'
 // under the header (see src/pas). Imported directly, as with Walrus.
 import { PasTags } from '@/pas/components/PasTags'
 import { PasNote } from '@/pas/components/PasNote'
+// hashi: header tags (kind, status, paused) + the callout under the header
+// (see src/hashi). Imported directly, as with Walrus.
+import { HashiTags } from '@/hashi/components/HashiTags'
+import { HashiNote } from '@/hashi/components/HashiNote'
 
 // The Sui system state at 0x5 gets a full callout — it backs the validators
 // dashboard, which the callout links to. Its inner value (the versioned
@@ -431,6 +435,7 @@ export function ObjectView({
               isPackage={isPackage}
               isAddress={isAddress}
             />
+            <HashiTags value={value} type={objType} json={obj?.asMoveObject?.contents?.json} isPackage={isPackage} />
             {bridgePaused != null && (
               <Badge
                 tone={bridgePaused ? 'danger' : undefined}
@@ -461,6 +466,7 @@ export function ObjectView({
 
       <WalrusNote value={value} type={objType} json={obj?.asMoveObject?.contents?.json} isPackage={isPackage} />
       <PasNote value={value} type={objType} json={obj?.asMoveObject?.contents?.json} isPackage={isPackage} />
+      <HashiNote value={value} type={objType} json={obj?.asMoveObject?.contents?.json} isPackage={isPackage} />
 
       {loading && (
         <Panel>

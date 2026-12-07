@@ -1,52 +1,28 @@
-import { Children, type ReactNode } from 'react'
-import { ExternalLink, ShieldCheck } from 'lucide-react'
+import type { ReactNode } from 'react'
+import { ShieldCheck } from 'lucide-react'
 import { CoinIcon } from '@/components/ui/CoinIcon'
+import { NoteStrip } from '@/components/ui/NoteStrip'
 import { TypeLink } from '@/components/ui/links'
 import { useNetwork } from '@/context/useNetwork'
 import { useCoinMetas } from '@/lib/coin'
-import { cn } from '@/lib/cn'
 import { PAS_DOCS_URL } from '../registry'
+
+export { NoteLabel as Label, NoteRow as Row } from '@/components/ui/NoteStrip'
 
 /** The PAS strip under an object header: a `PAS` lead line (with the docs
  *  link), then the rows. */
 export function PasStrip({ children }: { children: ReactNode }) {
   return (
-    <div className="border-line bg-surface-2 flex flex-col gap-4 border px-4 py-3.5 font-mono text-xs">
-      <div className="text-muted flex flex-wrap items-center gap-2">
-        <ShieldCheck size={13} className="text-primary shrink-0" />
-        <span className="tracking-wider uppercase">pas</span>
-        <span>Permissioned Asset Standard</span>
-        <span aria-hidden>·</span>
-        <a
-          href={PAS_DOCS_URL}
-          target="_blank"
-          rel="noreferrer"
-          className="hover:text-primary inline-flex items-center gap-1 transition-colors"
-          title="PAS docs on docs.sui.io"
-        >
-          docs
-          <ExternalLink size={11} />
-        </a>
-      </div>
-      <div className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-2.5 pl-[21px]">{children}</div>
-    </div>
+    <NoteStrip
+      icon={ShieldCheck}
+      name="pas"
+      title="Permissioned Asset Standard"
+      docsUrl={PAS_DOCS_URL}
+      docsTitle="PAS docs on docs.sui.io"
+    >
+      {children}
+    </NoteStrip>
   )
-}
-
-/** One key/value line on the strip's shared label column: the first child is
- *  the {@link Label}, the rest are its value. */
-export function Row({ children, className }: { children: ReactNode; className?: string }) {
-  const [label, ...value] = Children.toArray(children)
-  return (
-    <div className={cn('col-span-2 grid min-w-0 grid-cols-subgrid items-center', className)}>
-      {label}
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">{value}</div>
-    </div>
-  )
-}
-
-export function Label({ children, className }: { children: ReactNode; className?: string }) {
-  return <span className={cn('panel-label shrink-0', className)}>{children}</span>
 }
 
 /** A PAS currency: the coin's icon (from its metadata, session-cached) and

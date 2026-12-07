@@ -1,16 +1,14 @@
-import { useState, type ReactNode } from 'react'
 import { Link } from 'react-router-dom'
-import { Panel, PanelSection } from '@/components/ui/Panel'
-import { Pager, usePagedList, type PagedList } from '@/components/ui/Pager'
+import type { PagedList } from '@/components/ui/Pager'
 import { DataList } from '@/components/ui/DataList'
 import { Badge } from '@/components/ui/Badge'
-import { CollapseToggle } from '@/components/ui/CollapseToggle'
 import { MenuRow } from '@/components/ui/MenuRow'
+import { TypeObjectsPanel } from '@/components/ui/TypeObjectsPanel'
 import { AddressLink } from '@/components/ui/AddressLink'
 import { LinkedHash, useSearchHref } from '@/components/ui/links'
 import { useNetwork } from '@/context/useNetwork'
 import { useCoinMetas, type CoinMeta } from '@/lib/coin'
-import { fetchObjectsByType, type TypeObject } from '@/lib/object'
+import type { TypeObject } from '@/lib/object'
 import type { PasDeployment } from '../registry'
 import { parsePasAccount, parsePasPolicy, pasBaseType, pasCoinType } from '../types'
 import { CurrencyView, PasStrip } from './Strip'
@@ -55,10 +53,10 @@ export function PasOverview({
       </PasStrip>
       {lists && (
         <>
-          <PasObjectsPanel label="PAS policies" type={pasBaseType(d, 'policy')}>
+          <TypeObjectsPanel label="PAS policies" type={pasBaseType(d, 'policy')}>
             {(list) => <PolicyList list={list} />}
-          </PasObjectsPanel>
-          <PasObjectsPanel label="PAS accounts" type={pasBaseType(d, 'account')}>
+          </TypeObjectsPanel>
+          <TypeObjectsPanel label="PAS accounts" type={pasBaseType(d, 'account')}>
             {(list) => (
               <DataList
                 loading={list.loading}
@@ -70,51 +68,10 @@ export function PasOverview({
                 {(r, i) => <AccountRow key={r.address} n={i + 1} row={r} />}
               </DataList>
             )}
-          </PasObjectsPanel>
+          </TypeObjectsPanel>
         </>
       )}
     </div>
-  )
-}
-
-/** A collapsed, paged objects-of-type list (the `TypeObjects` pattern) on the
- *  base type, which matches every instantiation (a Policy of any currency).
- *  Each page carries the objects' Move JSON, so a row shows an Account's owner
- *  or a Policy's clawback flag without a follow-up request; the caller renders
- *  the body from the page once it's open. */
-function PasObjectsPanel({
-  label,
-  type,
-  children,
-}: {
-  label: string
-  type: string
-  children: (list: PagedList<TypeObject>) => ReactNode
-}) {
-  const { network } = useNetwork()
-  const [open, setOpen] = useState(false)
-  const list = usePagedList<TypeObject>(
-    `${network}|pas|${type}`,
-    (args, signal) => fetchObjectsByType(network, type, args, signal, { json: true }),
-    { enabled: open },
-  )
-  return (
-    <Panel>
-      <PanelSection
-        label={<CollapseToggle open={open} onToggle={() => setOpen((o) => !o)} label={label} />}
-        action={
-          open ? (
-            list.paged ? (
-              <Pager {...list.pagerProps} label="objects" />
-            ) : undefined
-          ) : (
-            <span className="text-muted/60 font-mono text-[0.625rem] tracking-wide">show</span>
-          )
-        }
-      >
-        {open && children(list)}
-      </PanelSection>
-    </Panel>
   )
 }
 

@@ -315,6 +315,53 @@ badges in the script, PAS object inputs tagged by kind, the funds events
 decoded in place of their JSON. The quick look shows one PAS line (the action,
 or counts per kind) and the role badges.
 
+## Hashi: a self-contained module (`src/hashi/`)
+
+Hashi, the Sui-native Bitcoin bridge (BTC held by a committee of Sui
+validators with threshold MPC and a Guardian co-signer, minted on Sui as hBTC),
+is built the same way. `src/hashi/registry.ts` holds the per-network package id
+(v1 on both networks), the `hashi::Hashi` shared singleton and the Bitcoin
+network behind it (mainnet / Signet) with its mempool.space base URL, and the
+keywords `hashi`, `hashi-package` and `hbtc` (the `PKG::btc::BTC` coin type,
+opened like `usdc`). `types.ts` has the predicates and tolerant decoders for
+the Hashi object (its config is a `VecMap<String, Value>` of
+`{ "@variant", pos0 }` enums, read by key), DepositRequest, WithdrawalRequest
+and WithdrawalTransaction, plus the status rules — each named after the field
+that sets it: a deposit is requested → approved (`approval_cert`) → confirmed
+(`confirmed_timestamp_ms`), or expired once unconfirmed past
+`MAX_DEPOSIT_REQUEST_AGE_MS` (1 day in both deployed packages' bytecode); a
+withdrawal request is requested → approved → committed (`withdrawal_txn_id`;
+cancelled requests are deleted); a withdrawal transaction is signing (MPC
+signatures k/n) → signed (`signed_timestamp_ms`, Guardian signatures in) →
+confirmed. The mainnet and testnet packages have the same structs.
+
+The seams, each marked `// hashi:` — `lib/aliases.ts` (`hashiAliases()`),
+`ObjectView` (`HashiTags` + `HashiNote`) and `PackageView` (`HashiPathTags`:
+`hashi` on any path into the package, `hbtc` on the coin type). The request objects are children of
+object bags inside the singleton and render through `ObjectView` like any
+object. Every Hashi callout links to the Hashi app (`appUrl` in the registry;
+mainnet only, none documented for testnet). The Hashi object's callout reads
+its own contents: status, the Bitcoin network when it isn't mainnet, committee
+epoch and minimums by default, the rest (validators, delays, enabled versions,
+proposals) behind a `show config` toggle. It adds
+collapsed lists of every deposit request, withdrawal request and withdrawal
+transaction (`fetchObjectsByType` with `json: true`), fetched only when opened.
+The strip shell (`components/ui/NoteStrip`) and the collapsed list
+(`components/ui/TypeObjectsPanel`) are shared with PAS.
+
+Bitcoin values (`bitcoin.ts`), no requests — links only, to mempool.space in a
+new tab:
+
+- **Txids** are stored as `address` in Bitcoin's internal byte order; the
+  display form is the 32 bytes reversed (`bitcoinTxid`); explorers resolve
+  only the reversed form. The config's
+  `bitcoin_chain_id` (the genesis hash) is stored the same way. A UTXO links as
+  `/tx/<txid>#vout=N`.
+- **Withdrawal destinations** (`bitcoin_address`, also every output) are bare
+  witness programs: 20 bytes P2WPKH (bech32 v0), 32 bytes P2TR (bech32m v1) —
+  the only two `request_withdrawal` accepts. `bitcoinAddress` encodes them
+  (hrp `bc` / `tb`) per BIP-173 / BIP-350.
+
 ## Transaction bytes: the SDK schema must track the network
 
 `lib/transaction.ts` decodes a programmable transaction's inputs and commands
