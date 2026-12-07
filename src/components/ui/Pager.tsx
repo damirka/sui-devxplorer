@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { ChevronLeft, ChevronRight } from 'lucide-react'
+import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react'
 import { usePolledAsync } from '@/lib/useAsync'
 import { emptyPage, type Page, type PageArgs } from '@/lib/pagination'
 
@@ -152,18 +152,24 @@ export function Pager({
 }) {
   return (
     <div className="flex items-center gap-3">
-      <select
-        value={pageSize}
-        onChange={(e) => onPageSize(Number(e.target.value))}
-        className="bg-surface border-line text-muted border px-2 py-1 font-mono text-xs"
-        aria-label={`${label} per page`}
-      >
-        {PAGE_SIZES.map((n) => (
-          <option key={n} value={n}>
-            {n} / page
-          </option>
-        ))}
-      </select>
+      <span className="relative inline-flex items-center">
+        <select
+          value={pageSize}
+          onChange={(e) => onPageSize(Number(e.target.value))}
+          className="bg-surface border-line text-muted appearance-none border py-1 pr-7 pl-2 font-mono text-xs"
+          aria-label={`${label} per page`}
+        >
+          {PAGE_SIZES.map((n) => (
+            <option key={n} value={n}>
+              {n} / page
+            </option>
+          ))}
+        </select>
+        <ChevronDown
+          size={12}
+          className="text-muted pointer-events-none absolute right-2"
+        />
+      </span>
       <div className="flex items-center gap-1">
         <button
           type="button"

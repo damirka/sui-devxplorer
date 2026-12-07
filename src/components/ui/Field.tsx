@@ -14,7 +14,7 @@ export function Field({
 }) {
   if (inline) {
     return (
-      <div className="flex items-center gap-2.5">
+      <div className="flex items-baseline gap-2.5">
         <span className="panel-label shrink-0">{label}</span>
         <div className="min-w-0">{children}</div>
       </div>
